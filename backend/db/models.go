@@ -692,6 +692,19 @@ func AllUserRoleValues() []UserRole {
 	}
 }
 
+type AccessToken struct {
+	ID         int64
+	UserID     int64
+	TokenHash  []byte
+	Hint       string
+	Name       string
+	Scopes     []string
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	LastUsedAt *time.Time
+	RevokedAt  *time.Time
+}
+
 type Announcement struct {
 	ID        int64
 	Doc       []byte

@@ -6,7 +6,7 @@ The code is the source of truth. Routes are registered in `backend/main.go`, `ba
 
 ## Conventions
 
-- **Sign-in.** Everything under `/api` needs a signed-in session (the `crossroads_session` cookie), except `GET /api/riders` and the routes Sidekick and the prereview script sign with their own secrets. Without one: `401 {"error": "Sign in first."}`.
+- **Sign-in.** Everything under `/api` needs a signed-in session (the `crossroads_session` cookie), except `GET /api/riders`, the routes Sidekick and the prereview script sign with their own secrets, and `POST /api/mcp`, which takes only an access token (see [MCP.md](MCP.md)). Without one: `401 {"error": "Sign in first."}`.
 - **Roles.** People are `participant`, `reviewer`, `admin` or `superadmin`. `/api/review/*` needs reviewer or admin, `/api/admin/*` needs admin, `/api/superadmin/*` needs superadmin. Otherwise: `403 {"error": "You don't have access to this."}`. Admins can do everything reviewers can, and superadmins everything admins can. Superadmins are a fixed list of Slack IDs in `backend/main.go` (`superadmins`, plus `devSuperadmins` everywhere but the real site), set at startup and every sign-in; no route can grant or remove it.
 - **Bodies** are JSON. Unknown fields are rejected with `400`, so typos don't fail silently. An empty body counts as `{}`.
 - **Errors** are always `{"error": "..."}`, written to be shown to people as is. Server errors are `500 {"error": "Something went wrong on our end."}`; the details only go to the server log.
@@ -248,6 +248,11 @@ Reviewer and admin shapes are listed with their routes below.
 | GET | `/api/riders` | anyone | A few participants for the landing page's trains |
 | GET | `/api/me` | signed in | The signed-in person |
 | GET | `/api/hackatime/projects` | signed in | Their Hackatime projects, for linking |
+| GET | `/api/access-tokens` | signed in | Their AI assistant access tokens (never the tokens themselves) |
+| POST | `/api/access-tokens` | signed in | Make one; the answer is the only time the token is shown |
+| DELETE | `/api/access-tokens/{tokenID}` | signed in | Revoke one |
+| GET | `/api/assistant-prompts/{name}` | signed in | A prompt to copy into an AI assistant: `create_project`, or `ship_project` with `?project=` |
+| POST | `/api/mcp` | access token | The MCP server for people's own AI assistants ([MCP.md](MCP.md)) |
 | GET | `/api/community` | signed in | The community goal: hours shipped by everyone so far |
 | GET | `/api/event-poll` | signed in | The departure-date poll: the dates, votes for each, and yours |
 | PUT | `/api/event-poll/vote` | signed in | Vote for a departure date, or change your vote |

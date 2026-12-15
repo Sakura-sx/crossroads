@@ -7,6 +7,7 @@
 	import { api, get, peek } from './api.js';
 	import { PROJECT_CATEGORIES, hours, inReview } from './format.js';
 	import ImageDrop from './ImageDrop.svelte';
+	import AssistantPrompt from './AssistantPrompt.svelte';
 
 	let { project: projectProp = null } = $props();
 	// The form starts from the project once; edits live in the fields below.
@@ -69,6 +70,8 @@
 
 	{#if locked}
 		<p class="callout info">This project is waiting for review, so it can't be changed until that's done.</p>
+	{:else if !editing}
+		<AssistantPrompt kind="create_project" />
 	{/if}
 
 	<fieldset class="stack-lg" disabled={locked}>

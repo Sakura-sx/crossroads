@@ -86,6 +86,8 @@ type API struct {
 	HCB         HCBClient
 	HCBOrg      string
 	HCBTokenKey []byte
+	// Calls to the MCP server, per access token (mcp.go).
+	mcpLimiter mcpLimiter
 }
 
 func (a *API) Routes() chi.Router {
@@ -104,6 +106,12 @@ func (a *API) Routes() chi.Router {
 		r.With(a.prereviewToken).Get("/prereviews", a.prereviewBatch)
 		r.With(a.prereviewToken).Post("/prereviews", a.savePrereviews)
 	}
+	// Assistants sign in with an access token instead of a session: main.go
+	// puts auth.LoadAccessToken in front of everything, and it only lets
+	// tokens in here (mcp.go).
+	r.Post("/mcp", a.mcp)
+	r.Get("/mcp", mcpNotAllowed)
+	r.Delete("/mcp", mcpNotAllowed)
 	r.Group(func(r chi.Router) { a.signedInRoutes(r) })
 	return r
 }
@@ -116,6 +124,11 @@ func (a *API) signedInRoutes(r chi.Router) {
 	r.Put("/me/corkboard", a.setCorkboard)
 	r.Post("/me/profile-public", a.goPublic) // me.go
 	r.Get("/hackatime/projects", a.listHackatimeProjects)
+	// AI assistants: their access tokens and prompts (assistant.go).
+	r.Get("/access-tokens", a.listAccessTokens)
+	r.Post("/access-tokens", a.createAccessToken)
+	r.Delete("/access-tokens/{tokenID}", a.revokeAccessToken)
+	r.Get("/assistant-prompts/{name}", a.assistantPromptRoute)
 	r.Get("/community", a.community)
 	r.Get("/event-poll", a.eventPoll)
 	r.Put("/event-poll/vote", a.voteEventDate)
