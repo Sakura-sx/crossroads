@@ -1,3 +1,8 @@
+<script module>
+	// Out here so leaving the shop and coming back doesn't let Jollibee be bought again.
+	let jolted = $state(false);
+</script>
+
 <script>
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -195,6 +200,19 @@
 	}
 
 	const lines = (a) => [a.name, a.line_1, a.line_2, [a.city, a.state, a.postal_code].filter(Boolean).join(', '), a.country].filter(Boolean);
+
+	// Jollibee the Durian: a teaser, not a real item, so not in /shop/items.
+	// Buying it flashes the Billups crossing up for three seconds, once a page load.
+	let flashing = $state(false);
+	async function buyJollibee() {
+		jolted = true;
+		// Loaded first, so all three seconds are the sign.
+		const sign = new Image();
+		sign.src = '/billups.webp';
+		await sign.decode().catch(() => {});
+		flashing = true;
+		setTimeout(() => (flashing = false), 3000);
+	}
 </script>
 
 <svelte:window bind:innerWidth />
@@ -347,11 +365,31 @@
 					<p class="empty muted">Nothing in the shop yet.</p>
 				{/if}
 			{/each}
+			<!-- Last while nothing's filtered or sorted (buyJollibee). -->
+			{#if !filtered && sort === 'featured'}
+				<article class="card item">
+					<div class="thumb-spot">
+						<div class="thumb"><img src="/shop-items/jollibee.webp" alt="" /></div>
+					</div>
+					<div class="info">
+						<h3 class="item-name">Jollibee the Durian</h3>
+						<span class="price">??? tickets</span>
+						<p class="desc">Seems to have escaped from somewhere curious...</p>
+					</div>
+					<div class="card-foot">
+						<button class="btn {hasTicket || !ticket ? 'primary' : 'ghost'}" disabled={jolted} onclick={buyJollibee}>Buy?</button>
+					</div>
+				</article>
+			{/if}
 		</div>
 	</section>
 </div>
 
 <CouponLayer {coupons} />
+
+{#if flashing}
+	<div class="billups"><img src="/billups.webp" alt="A Billups neon crossing signal: STOP – DEATH – STOP" /></div>
+{/if}
 
 <dialog bind:this={dialog} aria-labelledby="buy-title" onclose={() => (pending = null)}>
 	{#if pending}
@@ -545,6 +583,23 @@
 	.addr-form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 	.addr-form input { font-size: 22px; }
 	.addr-form input:nth-child(-n + 3) { grid-column: 1 / -1; }
+
+	/* Jollibee's price: the Billups crossing over everything, flickering on like neon. */
+	.billups {
+		position: fixed;
+		inset: 0;
+		z-index: 100;
+		background: #000;
+		animation: neon 0.35s steps(1, end);
+	}
+	.billups img { display: block; width: 100%; height: 100%; object-fit: contain; }
+	@keyframes neon {
+		30% { opacity: 0; }
+		60% { opacity: 1; }
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.billups { animation: none; }
+	}
 
 	.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 	.card-foot { margin-top: auto; padding-top: 8px; display: flex; }
