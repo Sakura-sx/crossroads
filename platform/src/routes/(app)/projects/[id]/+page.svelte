@@ -3,6 +3,7 @@
 	import StampBox from '#lib/StampBox.svelte';
 	import ProjectPostcard from '#lib/ProjectPostcard.svelte';
 	import ShipPostcard from '#lib/ShipPostcard.svelte';
+	import AssistantPrompt from '#lib/AssistantPrompt.svelte';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -357,6 +358,7 @@
 							</label>
 							<div class="row"><button class="btn primary" disabled={busy || (reship && !changes.trim())} onclick={ship}>{busy ? 'Shipping…' : reship ? 'Re-ship' : project.submissions.length ? 'Ship again' : 'Ship'}</button></div>
 						{/if}
+						{#if !isPending && !project.resubmit_blocked}<AssistantPrompt kind="ship_project" projectId={project.id} compact />{/if}
 						{#if spiked}<p class="small">Golden Spike: approved ships of this project earn 10% more tickets.</p>{/if}
 						{#if actionError}<p class="callout warn small">{actionError}</p>{/if}
 					</div>

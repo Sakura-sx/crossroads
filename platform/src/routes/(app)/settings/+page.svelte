@@ -3,6 +3,7 @@
 	// soon as it's changed. Their name is in the top bar: clicking it changes it.
 	import { api } from '#lib/api.js';
 	import { session, refresh } from '#lib/session.svelte.js';
+	import AssistantSettings from '#lib/AssistantSettings.svelte';
 
 	let saving = $state('');
 	let error = $state('');
@@ -51,6 +52,7 @@
 			needs a picture you've put up yourself, not Slack's default.
 		</p>
 	</div>
+	<AssistantSettings />
 </div>
 
 <style>

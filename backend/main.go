@@ -377,7 +377,7 @@ func main() {
 	r := chi.NewRouter()
 	// Which days each person uses the platform, for the admin activity page.
 	visits := &activity.Visits{Queries: db.New(pool)}
-	r.Use(middleware.Logger, middleware.Recoverer, sameOrigin, a.LoadSession, visits.Record)
+	r.Use(middleware.Logger, middleware.Recoverer, sameOrigin, a.LoadSession, a.LoadAccessToken, visits.Record)
 	// Every write to /auth and /api by someone signed in, or Sidekick, goes in
 	// the audit log (package audit). The Slack bot's clicks have their own
 	// table, and /dev is only local.
