@@ -174,6 +174,22 @@ func TestAccessTokens(t *testing.T) {
 	}
 	e.newToken(t, user) // revoking made room
 
+	// Making and revoking in a loop still runs out after 20 a day.
+	looper := e.newUser(t, "ULOOPER")
+	got429 := false
+	for range 25 {
+		var tok createdToken
+		status := e.call(t, looper, "POST", "/api/access-tokens", map[string]any{"name": "loop"}, &tok)
+		if status == http.StatusTooManyRequests {
+			got429 = true
+			break
+		}
+		e.mustCall(t, looper, http.StatusNoContent, "DELETE", fmt.Sprintf("/api/access-tokens/%d", tok.ID), nil, nil)
+	}
+	if !got429 {
+		t.Error("25 tokens made and revoked in a day weren't stopped")
+	}
+
 	// Expired ones don't work either.
 	expired := e.newToken(t, other)
 	if _, err := e.pool.Exec(context.Background(), "update access_tokens set expires_at = now() - interval '1 second' where user_id = $1", other.ID); err != nil {
@@ -362,6 +378,21 @@ func TestMCPTools(t *testing.T) {
 	text, _ = e.tool(t, readOnly, "get_project", map[string]any{"project_id": created.ID})
 	if !strings.Contains(text, `"ready": true`) || !strings.Contains(text, `"unsubmitted_seconds": 10800`) {
 		t.Errorf("ship_check after: %s", text)
+	}
+
+	// Leaving hackatime_projects out keeps them; an empty list clears them.
+	scratch, _ := e.tool(t, writer, "create_project", map[string]any{"name": "Scratch", "hackatime_projects": []string{"other"}})
+	var sp struct {
+		ID int64 `json:"id"`
+	}
+	json.Unmarshal([]byte(scratch), &sp)
+	text, _ = e.tool(t, writer, "update_project", map[string]any{"project_id": sp.ID, "name": "Scratch 2"})
+	if !strings.Contains(text, `"other"`) {
+		t.Errorf("leaving hackatime_projects out dropped them: %s", text)
+	}
+	text, _ = e.tool(t, writer, "update_project", map[string]any{"project_id": sp.ID, "hackatime_projects": []string{}})
+	if strings.Contains(text, `"other"`) {
+		t.Errorf("an empty hackatime_projects didn't clear them: %s", text)
 	}
 
 	// Someone else's project is as good as missing.

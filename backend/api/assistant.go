@@ -26,6 +26,9 @@ const (
 	// maxLiveTokens is how many working tokens one person can have: one per
 	// assistant they use, with room to spare.
 	maxLiveTokens = 5
+	// maxTokensPerDay is how many tokens one person can make in a day,
+	// revoked ones included.
+	maxTokensPerDay = 20
 	// Tokens last 30 days unless their maker picks another of these.
 	defaultTokenDays = 30
 )
@@ -141,6 +144,15 @@ func (a *API) createAccessToken(w http.ResponseWriter, r *http.Request) {
 	live, err := q.CountLiveAccessTokens(r.Context(), user.ID)
 	if err != nil {
 		respond.ServerError(w, r, err)
+		return
+	}
+	made, err := q.CountAccessTokensMadeSince(r.Context(), db.CountAccessTokensMadeSinceParams{UserID: user.ID, CreatedAt: time.Now().Add(-24 * time.Hour)})
+	if err != nil {
+		respond.ServerError(w, r, err)
+		return
+	}
+	if made >= maxTokensPerDay {
+		respond.Error(w, http.StatusTooManyRequests, "You've made a lot of access tokens today. Try again tomorrow.")
 		return
 	}
 	if live >= maxLiveTokens {

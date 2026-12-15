@@ -79,13 +79,13 @@ func (a *Auth) LoadAccessToken(next http.Handler) http.Handler {
 		scheme, raw, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 		raw = strings.TrimSpace(raw)
 		if !strings.EqualFold(scheme, "Bearer") || !strings.HasPrefix(raw, TokenPrefix) || len(raw) > 128 {
-			unauthorized(w, "Connect with a Crossroads access token: make one in Settings on the Crossroads site.")
+			unauthorized(w, "", "Connect with a Crossroads access token: make one in Settings on the Crossroads site.")
 			return
 		}
 		row, err := a.Queries.GetAccessTokenUser(ctx, hashToken(raw))
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
-			unauthorized(w, "That access token doesn't work: it was revoked, it expired, or it was never right. Make a new one in Settings on the Crossroads site.")
+			unauthorized(w, "invalid_token", "That access token doesn't work: it was revoked, it expired, or it was never right. Make a new one in Settings on the Crossroads site.")
 			return
 		case err != nil:
 			respond.ServerError(w, r, fmt.Errorf("loading access token: %w", err))
@@ -101,7 +101,12 @@ func (a *Auth) LoadAccessToken(next http.Handler) http.Handler {
 }
 
 // unauthorized answers 401 with the Bearer challenge MCP clients look for.
-func unauthorized(w http.ResponseWriter, message string) {
-	w.Header().Set("WWW-Authenticate", `Bearer realm="crossroads", error="invalid_token"`)
+// RFC 6750 only names an error when credentials were sent.
+func unauthorized(w http.ResponseWriter, errorCode, message string) {
+	challenge := `Bearer realm="crossroads"`
+	if errorCode != "" {
+		challenge += `, error="` + errorCode + `"`
+	}
+	w.Header().Set("WWW-Authenticate", challenge)
 	respond.Error(w, http.StatusUnauthorized, message)
 }

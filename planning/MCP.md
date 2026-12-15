@@ -10,11 +10,11 @@ Participants can let their own AI assistant (Claude Code, Codex, Cursor, VS Code
 Settings → AI assistants makes a token and shows, once, the line to add the server:
 
 ```sh
-claude mcp add --transport http crossroads https://crossroads.hackclub.com/api/mcp --header "Authorization: Bearer xr_mcp_…"
+claude mcp add --scope user --transport http crossroads https://crossroads.hackclub.com/api/mcp --header "Authorization: Bearer xr_mcp_…"
 codex mcp add crossroads --url https://crossroads.hackclub.com/api/mcp --bearer-token-env-var CROSSROADS_TOKEN
 ```
 
-Others take `{"type": "http", "url": "…/api/mcp", "headers": {"Authorization": "Bearer xr_mcp_…"}}`.
+VS Code takes `{"servers": {"crossroads": {"type": "http", "url": "…/api/mcp", "headers": {"Authorization": "Bearer xr_mcp_…"}}}}` in `mcp.json`; Cursor and most others the same under `mcpServers`.
 
 It's under `/api` so the ingress, which already sends `/api` to the backend, needs no change.
 
@@ -42,11 +42,15 @@ Every tool calls the site's own handler, signed in as the token's owner (`runHan
 - **The session cookie doesn't work on `/api/mcp`.** The middleware replaces whoever the cookie signed in with the token's owner, or nobody (`401`). Otherwise any page a participant visits could act through the server.
 - **Stored as hashes.** Tokens are `xr_mcp_` + 26 base32 characters (130 bits, from `crypto/rand`). Only the SHA-256 is kept, like sessions; the list shows the last four characters. The prefix lets secret scanners spot one pasted into a repo.
 - **Scopes.** Reading always; writing and shipping are opted into (shipping brings writing). `tools/list` only shows what the token may use, and `tools/call` checks again.
-- **Expiry and limits.** 1, 7, 30 (default) or 90 days. Five working tokens per person. Revoking takes effect on the next request. `last_used_at` is updated at most once a minute.
+- **Expiry and limits.** 1, 7, 30 (default) or 90 days. Five working tokens per person, and 20 made a day, revoked ones included. Revoking takes effect on the next request. `last_used_at` is updated at most once a minute.
 - **Shipping needs a yes.** `ship_project` is annotated destructive (clients ask before running it), refuses unless `confirmed_by_user` is `true`, and its description and every prompt tell the assistant to show a summary and wait for the person's yes first.
 - **Prompts never contain a token.** Prompts get pasted into chats; they tell the assistant to send the person to Settings if it isn't connected, and never to ask for the token.
 - **Abuse limits.** 60 calls a minute per token (burst 20, in memory), request bodies up to 256 KB, a browser `Origin` other than the site is refused (DNS rebinding), unknown `MCP-Protocol-Version` is `400`, and tool arguments with unknown fields are refused.
 - **Audit log.** Every call is a `request` row by the token's owner (`/api/mcp`, with the JSON-RPC body), since the token middleware runs before `audit.Requests.Record`. Headers, so tokens, are never recorded.
+
+- **Visits.** `visits.Record` runs before the token middleware, so an assistant's calls don't count as the person visiting the site.
+- **OAuth discovery.** Clients that get a `401` look for `/.well-known/oauth-protected-resource`. The frontend answers that (and `oauth-authorization-server`) with a JSON `404` (`platform/src/routes/.well-known/`), so they show the server's message instead of failing to parse a page.
+- **`confirmed_by_user` is a guard rail, not a lock.** The assistant sets it, so text in a repo could talk one into it. The real protections are that shipping is opt-in per token, and clients ask before running a tool marked destructive.
 
 ## Not done yet
 

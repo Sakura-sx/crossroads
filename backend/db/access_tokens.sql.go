@@ -10,6 +10,23 @@ import (
 	"time"
 )
 
+const countAccessTokensMadeSince = `-- name: CountAccessTokensMadeSince :one
+select count(*) from access_tokens where user_id = $1 and created_at > $2
+`
+
+type CountAccessTokensMadeSinceParams struct {
+	UserID    int64
+	CreatedAt time.Time
+}
+
+// Revoked ones too, so making and revoking in a loop still runs out.
+func (q *Queries) CountAccessTokensMadeSince(ctx context.Context, arg CountAccessTokensMadeSinceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countAccessTokensMadeSince, arg.UserID, arg.CreatedAt)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countLiveAccessTokens = `-- name: CountLiveAccessTokens :one
 select count(*) from access_tokens
 where user_id = $1 and revoked_at is null and expires_at > now()

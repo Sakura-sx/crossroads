@@ -10,7 +10,7 @@
 	const SCOPE_LABELS = {
 		'projects:read': 'See your projects and Hackatime',
 		'projects:write': 'Create and edit projects',
-		'projects:ship': 'Ship projects, after asking you'
+		'projects:ship': 'Ship projects (it should ask you first)'
 	};
 
 	let data = $state(null); // { tokens, mcp_url, scopes, days }
@@ -64,12 +64,13 @@
 	// The token goes in a header, never in a prompt or a URL.
 	const setup = $derived(
 		created && {
-			claude: `claude mcp add --transport http crossroads ${created.mcp_url} --header "Authorization: Bearer ${created.token}"`,
+			claude: `claude mcp add --scope user --transport http crossroads ${created.mcp_url} --header "Authorization: Bearer ${created.token}"`,
 			codex: `codex mcp add crossroads --url ${created.mcp_url} --bearer-token-env-var CROSSROADS_TOKEN\n\n# and in your shell profile (~/.zshrc or ~/.bashrc):\nexport CROSSROADS_TOKEN=${created.token}`,
+			vscode: `// in .vscode/mcp.json, or your user mcp.json\n` + JSON.stringify({ servers: { crossroads: { type: 'http', url: created.mcp_url, headers: { Authorization: `Bearer ${created.token}` } } } }, null, 2),
 			json: JSON.stringify({ mcpServers: { crossroads: { type: 'http', url: created.mcp_url, headers: { Authorization: `Bearer ${created.token}` } } } }, null, 2)
 		}
 	);
-	const CLIENTS = { claude: 'Claude Code', codex: 'Codex', json: 'Cursor, VS Code and others' };
+	const CLIENTS = { claude: 'Claude Code', codex: 'Codex', vscode: 'VS Code', json: 'Cursor and others' };
 
 	async function copy(what, text) {
 		try {
@@ -97,9 +98,9 @@
 	{#if created}
 		<div class="callout good stack-sm new-token" role="status">
 			<b>“{created.name}” is ready. Copy it now: it won't be shown again.</b>
-			<div class="tabs-row" role="tablist" aria-label="Your assistant">
+			<div class="tabs-row" role="group" aria-label="Your assistant">
 				{#each Object.entries(CLIENTS) as [key, label]}
-					<button type="button" role="tab" aria-selected={client === key} class="chip-btn" class:on={client === key} onclick={() => (client = key)}>{label}</button>
+					<button type="button" aria-pressed={client === key} class="chip-btn" class:on={client === key} onclick={() => (client = key)}>{label}</button>
 				{/each}
 			</div>
 			<pre><code>{setup[client]}</code></pre>
@@ -108,7 +109,7 @@
 				<button type="button" class="btn ghost small" onclick={() => copy('token', created.token)}>{copiedWhat === 'token' ? 'Copied ✓' : 'Copy just the token'}</button>
 				<button type="button" class="link-btn small" onclick={() => (created = null)}>Done</button>
 			</div>
-			<span class="small">Keep it like a password: don't paste it into a chat, a prompt or a repo. If it leaks, revoke it below.</span>
+			<span class="small">Keep it like a password: don't paste it into a chat, a prompt or a repo. If it leaks, revoke it below. When it expires, your assistant stops working with Crossroads: make a new one here and add it again.</span>
 		</div>
 	{/if}
 

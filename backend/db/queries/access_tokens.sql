@@ -7,6 +7,10 @@ returning *;
 select count(*) from access_tokens
 where user_id = $1 and revoked_at is null and expires_at > now();
 
+-- name: CountAccessTokensMadeSince :one
+-- Revoked ones too, so making and revoking in a loop still runs out.
+select count(*) from access_tokens where user_id = $1 and created_at > $2;
+
 -- name: ListAccessTokens :many
 -- Live ones first, newest first. Revoked and expired ones stay listed for a
 -- week, so people see what happened to them.
