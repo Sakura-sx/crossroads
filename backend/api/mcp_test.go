@@ -321,7 +321,7 @@ func TestMCPTools(t *testing.T) {
 	if got := names(readOnly); got != "whoami list_hackatime_projects list_projects get_project" {
 		t.Errorf("read-only tools: %s", got)
 	}
-	if got := names(shipper); !strings.HasSuffix(got, "create_project update_project ship_project") {
+	if got := names(shipper); got != "whoami list_hackatime_projects list_projects get_project create_project update_project ship_project delete_project recount_ship" {
 		t.Errorf("shipping tools: %s", got)
 	}
 	if text, isErr := e.tool(t, readOnly, "create_project", map[string]any{"name": "Nope"}); !isErr || !strings.Contains(text, "projects:write") {

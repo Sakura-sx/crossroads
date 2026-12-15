@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -86,8 +87,15 @@ type API struct {
 	HCB         HCBClient
 	HCBOrg      string
 	HCBTokenKey []byte
+	// Audit records the requests the MCP server's tools make (mcp.go), as
+	// main.go records every other request to /api. Nil records nothing.
+	Audit func(http.Handler) http.Handler
 	// Calls to the MCP server, per access token (mcp.go).
 	mcpLimiter mcpLimiter
+	// The API's routes, for the MCP server's tools to make requests through
+	// (mcpRouter).
+	mcpRouterOnce sync.Once
+	mcpRouterH    http.Handler
 }
 
 func (a *API) Routes() chi.Router {
