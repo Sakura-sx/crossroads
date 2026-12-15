@@ -1,3 +1,8 @@
+<script module>
+	// Out here so leaving the shop and coming back doesn't let Jollibee be bought again.
+	let jolted = $state(false);
+</script>
+
 <script>
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -197,28 +202,16 @@
 	const lines = (a) => [a.name, a.line_1, a.line_2, [a.city, a.state, a.postal_code].filter(Boolean).join(', '), a.country].filter(Boolean);
 
 	// Jollibee the Durian: a teaser, not a real item, so not in /shop/items.
-	// Buying it flashes the Billups crossing up for three seconds the first
-	// time, then reloads the page as if nothing happened. After that, it only reloads.
-	const JOLLIBEE_SEEN = 'crossroads.jollibee-seen';
+	// Buying it flashes the Billups crossing up for three seconds, once a page load.
 	let flashing = $state(false);
-	let jolting = false;
 	async function buyJollibee() {
-		if (jolting) return;
-		jolting = true;
-		let seen = false;
-		try {
-			seen = !!localStorage.getItem(JOLLIBEE_SEEN);
-			localStorage.setItem(JOLLIBEE_SEEN, '1');
-		} catch {
-			// Without storage, it flashes each time.
-		}
-		if (seen) return location.reload();
+		jolted = true;
 		// Loaded first, so all three seconds are the sign.
 		const sign = new Image();
 		sign.src = '/billups.webp';
 		await sign.decode().catch(() => {});
 		flashing = true;
-		setTimeout(() => location.reload(), 3000);
+		setTimeout(() => (flashing = false), 3000);
 	}
 </script>
 
@@ -294,7 +287,7 @@
 						<p class="desc">Seems to have escaped from somewhere curious...</p>
 					</div>
 					<div class="card-foot">
-						<button class="btn {hasTicket || !ticket ? 'primary' : 'ghost'}" onclick={buyJollibee}>Buy?</button>
+						<button class="btn {hasTicket || !ticket ? 'primary' : 'ghost'}" disabled={jolted} onclick={buyJollibee}>Buy?</button>
 					</div>
 				</article>
 			{/if}
