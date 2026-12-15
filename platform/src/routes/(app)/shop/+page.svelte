@@ -202,17 +202,8 @@
 	const lines = (a) => [a.name, a.line_1, a.line_2, [a.city, a.state, a.postal_code].filter(Boolean).join(', '), a.country].filter(Boolean);
 
 	// Jollibee the Durian: a teaser, not a real item, so not in /shop/items.
-	// Buying it flashes the Billups crossing up for three seconds, once a page
-	// load. Behind the sign it dips to the bottom of the grid, and stays there.
-	const JOLLIBEE_DIPPED = 'crossroads.jollibee-dipped';
-	const showJollibee = $derived(!filtered && sort === 'featured');
+	// Buying it flashes the Billups crossing up for three seconds, once a page load.
 	let flashing = $state(false);
-	let dipped = $state(jolted);
-	try {
-		dipped ||= !!localStorage.getItem(JOLLIBEE_DIPPED);
-	} catch {
-		// Without storage, it's back on top next visit.
-	}
 	async function buyJollibee() {
 		jolted = true;
 		// Loaded first, so all three seconds are the sign.
@@ -220,10 +211,6 @@
 		sign.src = '/billups.webp';
 		await sign.decode().catch(() => {});
 		flashing = true;
-		dipped = true;
-		try {
-			localStorage.setItem(JOLLIBEE_DIPPED, '1');
-		} catch {}
 		setTimeout(() => (flashing = false), 3000);
 	}
 </script>
@@ -288,23 +275,6 @@
 			</div>
 		{/if}
 		<div class="items" class:on-sale={others.some(off)}>
-			<!-- Only while nothing's filtered or sorted: first, then last once it's been bought (buyJollibee). -->
-			{#snippet jollibee()}
-				<article class="card item">
-					<div class="thumb-spot">
-						<div class="thumb"><img src="/shop-items/jollibee.webp" alt="" /></div>
-					</div>
-					<div class="info">
-						<h3 class="item-name">Jollibee the Durian</h3>
-						<span class="price">??? tickets</span>
-						<p class="desc">Seems to have escaped from somewhere curious...</p>
-					</div>
-					<div class="card-foot">
-						<button class="btn {hasTicket || !ticket ? 'primary' : 'ghost'}" disabled={jolted} onclick={buyJollibee}>Buy?</button>
-					</div>
-				</article>
-			{/snippet}
-			{#if showJollibee && !dipped}{@render jollibee()}{/if}
 			{#each shown as item}
 				{@const reason = soldOutReason(item)}
 				{@const short = item.price - stamps}
@@ -395,7 +365,22 @@
 					<p class="empty muted">Nothing in the shop yet.</p>
 				{/if}
 			{/each}
-			{#if showJollibee && dipped}{@render jollibee()}{/if}
+			<!-- Last while nothing's filtered or sorted (buyJollibee). -->
+			{#if !filtered && sort === 'featured'}
+				<article class="card item">
+					<div class="thumb-spot">
+						<div class="thumb"><img src="/shop-items/jollibee.webp" alt="" /></div>
+					</div>
+					<div class="info">
+						<h3 class="item-name">Jollibee the Durian</h3>
+						<span class="price">??? tickets</span>
+						<p class="desc">Seems to have escaped from somewhere curious...</p>
+					</div>
+					<div class="card-foot">
+						<button class="btn {hasTicket || !ticket ? 'primary' : 'ghost'}" disabled={jolted} onclick={buyJollibee}>Buy?</button>
+					</div>
+				</article>
+			{/if}
 		</div>
 	</section>
 </div>
