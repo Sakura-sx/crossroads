@@ -41,6 +41,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -644,11 +645,27 @@ func (a *API) mcpRequest(ctx context.Context, method, path string, query url.Val
 		req.Header.Set("Content-Type", "application/json")
 	}
 	rec := &recorder{header: http.Header{}}
-	a.mcpRouter().ServeHTTP(rec, req)
+	if panicked := serveRecovering(a.mcpRouter(), rec, req); panicked {
+		return http.StatusInternalServerError, []byte(`{"error":"Something went wrong on our end."}`), "application/json"
+	}
 	if rec.over {
 		return http.StatusInternalServerError, []byte(`{"error":"That answer was too big to pass on. Ask for less, with a shorter date range or a filter."}`), "application/json"
 	}
 	return cmpStatus(rec.status), rec.body.Bytes(), rec.header.Get("Content-Type")
+}
+
+// serveRecovering serves req, saying whether its handler panicked (which
+// is logged) rather than letting the panic through: the caller has
+// bookkeeping to finish either way.
+func serveRecovering(h http.Handler, w http.ResponseWriter, req *http.Request) (panicked bool) {
+	defer func() {
+		if p := recover(); p != nil {
+			log.Printf("panic serving %s %s for an assistant: %v\n%s", req.Method, req.URL.Path, p, debug.Stack())
+			panicked = true
+		}
+	}()
+	h.ServeHTTP(w, req)
+	return false
 }
 
 func cmpStatus(status int) int {
@@ -757,7 +774,19 @@ func toolJSON(v any) map[string]any {
 	if err != nil {
 		return toolError("Something went wrong on our end.")
 	}
-	text := scrubEmails(string(b))
+	// Emails are scrubbed from the strings, not the JSON text: a match
+	// next to an escape (\n, \u003c) would break it.
+	if bytes.ContainsRune(b, '@') {
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.UseNumber()
+		var decoded any
+		if dec.Decode(&decoded) == nil {
+			if b, err = json.MarshalIndent(scrubStrings(decoded), "", "  "); err != nil {
+				return toolError("Something went wrong on our end.")
+			}
+		}
+	}
+	text := string(b)
 	if len(text) > mcpMaxOutput {
 		text = strings.ToValidUTF8(text[:mcpMaxOutput], "") + "\n\n[Cut off here: the answer was too long. Ask for less, with a shorter date range or a filter.]"
 	}
@@ -774,6 +803,26 @@ func toolError(message string) map[string]any {
 var emailPattern = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}`)
 
 const hiddenEmail = "(email hidden)"
+
+// scrubStrings is v with scrubEmails applied to every string in it, keys
+// included.
+func scrubStrings(v any) any {
+	switch v := v.(type) {
+	case string:
+		return scrubEmails(v)
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, inner := range v {
+			out[scrubEmails(k)] = scrubStrings(inner)
+		}
+		return out
+	case []any:
+		for i := range v {
+			v[i] = scrubStrings(v[i])
+		}
+	}
+	return v
+}
 
 func scrubEmails(text string) string {
 	if !strings.Contains(text, "@") {
@@ -796,11 +845,20 @@ func (a *API) auditToolCall(ctx context.Context, tool string, args json.RawMessa
 		"outcome":      outcome,
 		"access_token": map[string]any{"id": token.ID, "name": token.Name},
 	}
-	// Postgres can't store \u0000 in jsonb.
-	if len(args) <= maxAuditedArgs && json.Valid(args) && !bytes.Contains(args, []byte(`\u0000`)) {
-		details["arguments"] = args
-	} else {
-		details["arguments_bytes"] = len(args)
+	// Decoded and encoded again, so what's stored is JSON Postgres takes:
+	// invalid UTF-8 and lone surrogates become U+FFFD. It can't store
+	// \u0000 at all.
+	details["arguments_bytes"] = len(args)
+	if len(args) <= maxAuditedArgs {
+		dec := json.NewDecoder(bytes.NewReader(args))
+		dec.UseNumber()
+		var decoded any
+		if dec.Decode(&decoded) == nil {
+			if clean, err := json.Marshal(decoded); err == nil && !bytes.Contains(clean, []byte(`\u0000`)) {
+				details["arguments"] = json.RawMessage(clean)
+				delete(details, "arguments_bytes")
+			}
+		}
 	}
 	if caller, ok := ctx.Value(mcpCallerKey{}).(mcpCaller); ok {
 		r := &http.Request{RemoteAddr: caller.remoteAddr, Header: caller.header}

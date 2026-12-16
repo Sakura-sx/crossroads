@@ -284,6 +284,8 @@ func TestMCPAudit(t *testing.T) {
 	action := e.askApproval(t, token, "admin_adjust_tickets", map[string]any{"user_id": user.ID, "amount": 7, "note": "audit me"})
 	e.mustCall(t, admin, http.StatusOK, "POST", actionPath(action, "/approve"), nil, nil)
 	e.tool(t, token, "admin_list_users", map[string]any{"q": "x"})
+	// Arguments Postgres wouldn't take as they are still get recorded.
+	e.post(t, token, nil, `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"admin_get_usage","arguments":{"x":"\ud800"}}}`)
 	var rows []auditEvent
 	for _, ev := range e.auditLog(t, superadmin, "?kind=request") {
 		if ev.ActorID != nil && *ev.ActorID == admin.ID && ev.Details["route"] != "/api/assistant-actions/{actionID}/approve" {
@@ -311,7 +313,7 @@ func TestMCPAudit(t *testing.T) {
 		}
 	}
 	slices.Sort(calls)
-	if strings.Join(calls, ", ") != "admin_adjust_tickets ok, admin_list_users ok" {
+	if strings.Join(calls, ", ") != "admin_adjust_tickets ok, admin_get_usage error, admin_list_users ok" {
 		t.Errorf("assistant rows %v", calls)
 	}
 

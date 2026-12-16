@@ -331,7 +331,7 @@ var mcpCatalog = map[string]mcpEntry{
 			"limit":  {"type": "integer", "minimum": 1, "maximum": 500, "description": "How many (100)."},
 		}},
 	"GET /api/superadmin/announcements":                  {tool: "superadmin_list_announcements", scope: auth.ScopeSuperadmin, desc: "Every Slack announcement, drafts first, with clicks."},
-	"POST /api/superadmin/announcements":                 {tool: "superadmin_create_announcement", scope: auth.ScopeSuperadmin, desc: "Writes a new announcement draft. It isn't posted until superadmin_post_announcement."},
+	"POST /api/superadmin/announcements":                 {tool: "superadmin_create_announcement", scope: auth.ScopeSuperadmin, confirm: true, desc: "Writes a new announcement draft. It isn't posted until superadmin_post_announcement."},
 	"POST /api/superadmin/announcements/test":            {tool: "superadmin_test_announcement", scope: auth.ScopeSuperadmin, desc: "Sends an announcement's text and blocks to the superadmin's own Slack DMs, exactly as it would post."},
 	"GET /api/superadmin/announcements/{announcementID}": {tool: "superadmin_get_announcement", scope: auth.ScopeSuperadmin, desc: "One announcement, and how it's doing once posted."},
 	"PATCH /api/superadmin/announcements/{announcementID}": {tool: "superadmin_update_announcement", scope: auth.ScopeSuperadmin, confirm: true,

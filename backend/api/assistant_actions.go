@@ -167,8 +167,13 @@ func (a *API) declineAssistantAction(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, err := a.Queries.DeclineAssistantAction(r.Context(), db.DeclineAssistantActionParams{ID: row.AssistantAction.ID, UserID: row.AssistantAction.UserID}); err != nil {
+	declined, err := a.Queries.DeclineAssistantAction(r.Context(), db.DeclineAssistantActionParams{ID: row.AssistantAction.ID, UserID: row.AssistantAction.UserID})
+	if err != nil {
 		respond.ServerError(w, r, err)
+		return
+	}
+	if declined == 0 {
+		respond.Error(w, http.StatusConflict, "This was already decided, or it expired.")
 		return
 	}
 	a.respondAction(w, r, row.AssistantAction.ID, row.TokenName)
@@ -212,7 +217,8 @@ func (a *API) approveAssistantAction(w http.ResponseWriter, r *http.Request) {
 		body = json.RawMessage(action.Body)
 	}
 	// As the person, with the token that asked, so the audit log says both.
-	ctx := auth.WithToken(r.Context(), &token)
+	// Not cancelled if they close the tab: it's started, so it finishes.
+	ctx := auth.WithToken(context.WithoutCancel(r.Context()), &token)
 	ctx = context.WithValue(ctx, mcpCallerKey{}, callerOf(r))
 	status, out, contentType := a.mcpRequest(ctx, action.Method, action.Path, query, body)
 	var result []byte

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"github.com/scherepi/crossroads-backend/auth"
 	"os/exec"
 	"strings"
@@ -44,8 +45,7 @@ func TestMCPCatalogCoversRoutes(t *testing.T) {
 
 // noApproval are the staff writes that don't wait to be approved, and why.
 var noApproval = map[string]string{
-	"superadmin_create_announcement": "it writes a draft; posting it waits",
-	"superadmin_test_announcement":   "it goes to the superadmin's own DMs",
+	"superadmin_test_announcement": "it goes to the superadmin's own DMs",
 }
 
 // mcp_routes_gen.go is what mcpgen makes of the code as it is now.
@@ -71,6 +71,12 @@ func TestMCPOutputScrubbed(t *testing.T) {
 	text = out["content"].([]map[string]any)[0]["text"].(string)
 	if strings.Contains(text, "example.org") || !strings.Contains(text, "@jane") {
 		t.Errorf("JSON: %s", text)
+	}
+	// Next to an escape, and the text is still JSON.
+	out = toolJSON(map[string]any{"note": "hi\nbob@example.com <alice@example.org>"})
+	text = out["content"].([]map[string]any)[0]["text"].(string)
+	if !json.Valid([]byte(text)) || strings.Contains(text, "example.") || strings.Count(text, hiddenEmail) != 2 {
+		t.Errorf("escaped: %s", text)
 	}
 	if v := mcpRedact(map[string]any{"first_name": "Jane", "phone_number": "1"}).(map[string]any); v["first_name"] != redactedText || v["phone_number"] != redactedText {
 		t.Errorf("redacted: %v", v)

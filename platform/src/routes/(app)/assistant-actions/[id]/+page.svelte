@@ -46,7 +46,13 @@
 	const status = $derived(action?.status === 'pending' && left === 0 ? 'expired' : action?.status);
 	const args = $derived(action ? Object.entries(action.arguments ?? {}) : []);
 	const failed = $derived(action?.result_status >= 400);
-	const show = (v) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2));
+	// An argument as it will be sent. Line breaks, other control characters
+	// and invisible or direction-changing ones are shown escaped, so text an
+	// assistant wrote can't pass itself off as another line here or reorder
+	// what's shown.
+	const invisible = /[\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+	const escape = (s) => s.replace(invisible, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+	const show = (v) => escape(typeof v === 'string' && !/[\u0000-\u001f]/.test(v) ? v : JSON.stringify(v, null, 2));
 	const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 </script>
 
