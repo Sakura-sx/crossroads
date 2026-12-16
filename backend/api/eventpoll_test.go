@@ -13,10 +13,15 @@ import (
 	"github.com/scherepi/crossroads-backend/auth"
 )
 
-func TestEventPoll(t *testing.T) {
+func openTestEventPoll(t *testing.T) {
+	t.Helper()
 	closes := api.EventPollCloses
 	api.EventPollCloses = time.Now().Add(time.Hour)
 	t.Cleanup(func() { api.EventPollCloses = closes })
+}
+
+func TestEventPoll(t *testing.T) {
+	openTestEventPoll(t)
 	e := newEnv(t)
 	alice := e.newUser(t, "U1")
 	bob := e.newUser(t, "U2")
@@ -84,6 +89,7 @@ func TestEventPoll(t *testing.T) {
 }
 
 func TestAdminEventPoll(t *testing.T) {
+	openTestEventPoll(t)
 	e := newEnv(t)
 	admin := e.newAdmin(t)
 	alice := e.newUser(t, "U1")
