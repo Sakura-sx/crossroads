@@ -10,14 +10,37 @@
 	const SCOPE_LABELS = {
 		'projects:read': 'See your projects and Hackatime',
 		'projects:write': 'Create and edit projects',
-		'projects:ship': 'Ship projects (it should ask you first)'
+		'projects:ship': 'Ship projects (it asks you first)',
+		'account:read': 'See your tickets, orders, boxes, stamps and the shop',
+		'account:write': 'Change your profile, votes and stamps',
+		'shop:buy': 'Spend tickets and open boxes (it asks you first)',
+		'review:read': 'See the review queues and ships',
+		'review:write': 'Claim ships and record your review decisions (it asks you first)',
+		'admin:read': 'See the admin pages: people, orders, stats, pay',
+		'admin:write': 'Change things as an admin (it asks you first)',
+		'admin:payouts': 'Send money: HCB grants and reviewer pay (it asks you first)',
+		superadmin: 'Read the audit log and write announcements'
 	};
+	// The groups the form shows, and what each scope needs (auth.ScopeImplies).
+	const GROUPS = [
+		{ title: 'Your projects', scopes: ['projects:read', 'projects:write', 'projects:ship'] },
+		{ title: 'Your account', scopes: ['account:read', 'account:write', 'shop:buy'] },
+		{ title: 'Your role', staff: true, scopes: ['review:read', 'review:write', 'admin:read', 'admin:write', 'admin:payouts', 'superadmin'] }
+	];
+	const IMPLIES = {
+		'projects:ship': ['projects:write'],
+		'account:write': ['account:read'],
+		'shop:buy': ['account:read'],
+		'review:write': ['review:read'],
+		'admin:write': ['admin:read'],
+		'admin:payouts': ['admin:read']
+	};
+	const STAFF = GROUPS[2].scopes;
 
-	let data = $state(null); // { tokens, mcp_url, scopes, days }
+	let data = $state(null); // { tokens, mcp_url, scopes (the ones this person can give), days, staff_days }
 	let error = $state('');
 	let name = $state('');
-	let write = $state(true);
-	let ship = $state(false);
+	let chosen = $state(['projects:read', 'projects:write']);
 	let days = $state(30);
 	let creating = $state(false);
 	let created = $state(null); // the new token, shown once
@@ -37,9 +60,8 @@
 		e.preventDefault();
 		error = '';
 		creating = true;
-		const scopes = [write && 'projects:write', ship && 'projects:ship'].filter(Boolean);
 		try {
-			created = await api('POST', '/access-tokens', { name, scopes, expires_in_days: days });
+			created = await api('POST', '/access-tokens', { name, scopes: chosen, expires_in_days: days });
 			name = '';
 			await load();
 		} catch (err) {
@@ -82,6 +104,27 @@
 		}
 	}
 
+	// A scope something chosen needs can't be unticked.
+	const needed = $derived(new Set(chosen.flatMap((s) => IMPLIES[s] ?? []).concat('projects:read')));
+	function toggle(scope, on) {
+		const next = new Set(chosen);
+		if (on) {
+			next.add(scope);
+			for (const s of IMPLIES[scope] ?? []) next.add(s);
+		} else {
+			next.delete(scope);
+		}
+		chosen = [...next];
+	}
+	const staff = $derived(chosen.some((s) => STAFF.includes(s)));
+	const dayChoices = $derived(data ? data.days.filter((d) => !staff || d <= data.staff_days) : []);
+	$effect(() => {
+		if (data && staff && days > data.staff_days) days = data.staff_days;
+	});
+	const groups = $derived(
+		data ? GROUPS.map((g) => ({ ...g, scopes: g.scopes.filter((s) => data.scopes.includes(s)) })).filter((g) => g.scopes.length) : []
+	);
+
 	const live = $derived(data?.tokens.filter((t) => t.live) ?? []);
 	const gone = $derived(data?.tokens.filter((t) => !t.live) ?? []);
 </script>
@@ -90,7 +133,8 @@
 	<h2 id="assistants-title" class="setting">AI assistants</h2>
 	<p class="small muted">
 		Connect Claude Code, Codex, Cursor or another assistant that supports MCP, and it can create your projects from your code, fill in their details, and ship them
-		when you say so. It only ever sees your own projects. It can't buy anything, change your settings, or see your address.
+		when you say so. It can only do what you tick below, and it asks you before anything that spends tickets or can't be undone. It never sees anyone's email or
+		address.
 	</p>
 
 	{#if error}<p class="callout warn small" role="alert">{error}</p>{/if}
@@ -121,7 +165,7 @@
 						<div class="who">
 							<span class="tname">{token.name} <code>…{token.hint}</code></span>
 							<span class="small muted">
-								{token.scopes.map((s) => SCOPE_LABELS[s] ?? s).join(' · ')}
+								{token.scopes.map((s) => (SCOPE_LABELS[s] ?? s).replace(' (it asks you first)', '')).join(' · ')}
 							</span>
 							<span class="small muted">
 								Made {date(token.created_at)} · {token.last_used_at ? `last used ${date(token.last_used_at)}` : 'not used yet'} · expires {date(token.expires_at)}
@@ -139,17 +183,30 @@
 					<span>Connect an assistant</span>
 					<input required maxlength="60" bind:value={name} placeholder="Which one, e.g. Claude Code on my laptop" />
 				</label>
-				<fieldset class="perms">
-					<legend class="small">It can</legend>
-					<label class="check small"><input type="checkbox" checked disabled /> {SCOPE_LABELS['projects:read']}</label>
-					<label class="check small"><input type="checkbox" bind:checked={write} disabled={ship} /> {SCOPE_LABELS['projects:write']}</label>
-					<label class="check small"><input type="checkbox" bind:checked={ship} onchange={() => ship && (write = true)} /> {SCOPE_LABELS['projects:ship']}</label>
-				</fieldset>
+				{#each groups as group (group.title)}
+					<fieldset class="perms">
+						<legend class="small">{group.title}: it can</legend>
+						{#if group.staff}
+							<span class="small muted">As you, with your role. A token with any of these lasts {data.staff_days} days at most.</span>
+						{/if}
+						{#each group.scopes as scope (scope)}
+							<label class="check small">
+								<input
+									type="checkbox"
+									checked={chosen.includes(scope)}
+									disabled={needed.has(scope)}
+									onchange={(e) => toggle(scope, e.currentTarget.checked)}
+								/>
+								{SCOPE_LABELS[scope] ?? scope}
+							</label>
+						{/each}
+					</fieldset>
+				{/each}
 				<div class="row">
 					<label class="small">
 						Lasts
 						<select bind:value={days}>
-							{#each data.days as d}<option value={d}>{d === 1 ? '1 day' : `${d} days`}</option>{/each}
+							{#each dayChoices as d}<option value={d}>{d === 1 ? '1 day' : `${d} days`}</option>{/each}
 						</select>
 					</label>
 					<button class="btn primary" disabled={creating || !name.trim()}>{creating ? 'Making…' : 'Make a token'}</button>

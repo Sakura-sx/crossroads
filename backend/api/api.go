@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -86,8 +87,15 @@ type API struct {
 	HCB         HCBClient
 	HCBOrg      string
 	HCBTokenKey []byte
+	// Audit records the requests the MCP server's tools make (mcp.go), as
+	// main.go records every other request to /api. Nil records nothing.
+	Audit func(http.Handler) http.Handler
 	// Calls to the MCP server, per access token (mcp.go).
 	mcpLimiter mcpLimiter
+	// The API's routes, for the MCP server's tools to make requests through
+	// (mcpRouter).
+	mcpRouterOnce sync.Once
+	mcpRouterH    http.Handler
 }
 
 func (a *API) Routes() chi.Router {
@@ -129,6 +137,10 @@ func (a *API) signedInRoutes(r chi.Router) {
 	r.Post("/access-tokens", a.createAccessToken)
 	r.Delete("/access-tokens/{tokenID}", a.revokeAccessToken)
 	r.Get("/assistant-prompts/{name}", a.assistantPromptRoute)
+	// What an assistant asked to do that its owner approves first (assistant_actions.go).
+	r.Get("/assistant-actions/{actionID}", a.getAssistantAction)
+	r.Post("/assistant-actions/{actionID}/approve", a.approveAssistantAction)
+	r.Post("/assistant-actions/{actionID}/decline", a.declineAssistantAction)
 	r.Get("/community", a.community)
 	r.Get("/event-poll", a.eventPoll)
 	r.Put("/event-poll/vote", a.voteEventDate)

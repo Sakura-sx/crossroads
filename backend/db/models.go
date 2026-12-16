@@ -723,6 +723,24 @@ type Announcement struct {
 	DeletedAt *time.Time
 }
 
+type AssistantAction struct {
+	ID           int64
+	UserID       int64
+	TokenID      int64
+	Tool         string
+	Arguments    []byte
+	Method       string
+	Path         string
+	Query        string
+	Body         []byte
+	Status       string
+	ResultStatus *int32
+	Result       []byte
+	CreatedAt    time.Time
+	ExpiresAt    time.Time
+	DecidedAt    *time.Time
+}
+
 type AuditLog struct {
 	ID      int64
 	Kind    string

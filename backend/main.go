@@ -384,6 +384,8 @@ func main() {
 	// the audit log (package audit). The Slack bot's clicks have their own
 	// table, and /dev is only local.
 	requests := &audit.Requests{Queries: db.New(pool)}
+	// The MCP server's tools make their API requests through it too.
+	apiRoutes.Audit = requests.Record
 	r.Group(func(r chi.Router) {
 		r.Use(requests.Record)
 		r.Mount("/auth", a.Routes())

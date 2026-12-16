@@ -22,12 +22,12 @@ on conflict (hca_id) do update set
 returning *;
 
 -- name: SearchUsers :many
--- Matches part of a name or email, or a whole Slack ID. An empty query lists
--- everyone, newest first.
+-- Matches part of a name or (with_email) email, or a whole Slack ID. An empty
+-- query lists everyone, newest first.
 select * from users
 where sqlc.arg(query)::text = ''
     or name ilike '%' || sqlc.arg(query)::text || '%'
-    or email ilike '%' || sqlc.arg(query)::text || '%'
+    or (sqlc.arg(with_email)::bool and email ilike '%' || sqlc.arg(query)::text || '%')
     or slack_id = sqlc.arg(query)::text
 order by id desc
 limit 50;

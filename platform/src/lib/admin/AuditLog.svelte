@@ -9,6 +9,7 @@
 	// all of its kinds; a kind's button keeps just that kind.
 	const GROUPS = [
 		['request', 'Requests', []],
+		['assistant', 'Assistant tools', []],
 		['sign_in', 'Sign-ins', []],
 		['special_stamp', 'Special stamps', [['special_stamp.issued', 'Issued'], ['special_stamp.used', 'Used']]],
 		['box', 'Boxes', [['box.granted', 'Granted']]],
@@ -75,6 +76,8 @@
 		switch (e.kind) {
 			case 'request':
 				return `${d.method} ${d.route || d.path}${d.unrecorded ? ` (${d.unrecorded} before it weren't recorded: too many too fast)` : ''}`;
+			case 'assistant':
+				return `${d.tool} by an assistant (${d.access_token?.name ?? 'a token'}): ${d.outcome}`;
 			case 'sign_in':
 				return `Signed in${d.first_time ? ' for the first time' : ''}${d.dev ? ` (dev, as ${d.role})` : ''} from ${d.ip || 'somewhere'}`;
 			case 'special_stamp.issued': {

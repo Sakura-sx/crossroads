@@ -310,16 +310,21 @@ const searchUsers = `-- name: SearchUsers :many
 select id, hca_id, slack_id, email, name, verification_status, ysws_eligible, role, stamps, created_at, updated_at, first_name, last_name, birthday, phone_number, address, can_review, can_fraud_review, can_hq_review, reviewer_note, emporium_access_at, emporium_note, emporium_granted_by, name_customized, dms_enabled, on_landing_page, profile_html, corkboard, profile_public_at from users
 where $1::text = ''
     or name ilike '%' || $1::text || '%'
-    or email ilike '%' || $1::text || '%'
+    or ($2::bool and email ilike '%' || $1::text || '%')
     or slack_id = $1::text
 order by id desc
 limit 50
 `
 
-// Matches part of a name or email, or a whole Slack ID. An empty query lists
-// everyone, newest first.
-func (q *Queries) SearchUsers(ctx context.Context, query string) ([]User, error) {
-	rows, err := q.db.Query(ctx, searchUsers, query)
+type SearchUsersParams struct {
+	Query     string
+	WithEmail bool
+}
+
+// Matches part of a name or (with_email) email, or a whole Slack ID. An empty
+// query lists everyone, newest first.
+func (q *Queries) SearchUsers(ctx context.Context, arg SearchUsersParams) ([]User, error) {
+	rows, err := q.db.Query(ctx, searchUsers, arg.Query, arg.WithEmail)
 	if err != nil {
 		return nil, err
 	}

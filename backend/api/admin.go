@@ -652,7 +652,12 @@ func toAdminUserJSON(u db.User) adminUserJSON {
 // adminListUsers finds people by part of their name or email, or their whole
 // Slack ID: ?q=heidi. Without q it lists the newest 50.
 func (a *API) adminListUsers(w http.ResponseWriter, r *http.Request) {
-	users, err := a.Queries.SearchUsers(r.Context(), strings.TrimSpace(r.URL.Query().Get("q")))
+	// An assistant (mcp.go) doesn't search by email: it can't see emails, and
+	// narrowing a search letter by letter would show it them anyway.
+	users, err := a.Queries.SearchUsers(r.Context(), db.SearchUsersParams{
+		Query:     strings.TrimSpace(r.URL.Query().Get("q")),
+		WithEmail: auth.Token(r.Context()) == nil,
+	})
 	if err != nil {
 		respond.ServerError(w, r, err)
 		return

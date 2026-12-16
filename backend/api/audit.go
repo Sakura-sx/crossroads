@@ -15,7 +15,7 @@ import (
 // auditKinds are the kinds of event in the audit log (migration 24 says what
 // each is), and the groups they're in, for checking filters.
 func auditKinds() []string {
-	kinds := []string{"request", "sign_in", "special_stamp", "special_stamp.issued", "special_stamp.used",
+	kinds := []string{"request", "assistant", "sign_in", "special_stamp", "special_stamp.issued", "special_stamp.used",
 		"box", "box.granted", "stamps", "role", "role.changed", "order",
 		"review_pay", "review_pay.tickets", "review_pay.usd", "shop_item", "shop_item.changed"}
 	for _, kind := range db.AllStampEntryKindValues() {

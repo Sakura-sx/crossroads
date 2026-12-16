@@ -35,6 +35,21 @@ const (
 
 var tokenDays = []int{1, 7, 30, 90}
 
+// staffTokenDays is the longest a token with a staff scope (review, admin,
+// superadmin) lasts: it can do more, so it should be short-lived.
+const staffTokenDays = 7
+
+// allowedScopes are the scopes user can give a token.
+func allowedScopes(user *db.User) []string {
+	var out []string
+	for _, s := range auth.Scopes {
+		if auth.ScopeAllowed(user.Role, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 type accessTokenJSON struct {
 	ID         int64      `json:"id"`
 	Name       string     `json:"name"`
@@ -72,8 +87,10 @@ func (a *API) listAccessTokens(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, http.StatusOK, map[string]any{
 		"tokens":  out,
 		"mcp_url": a.mcpURL(),
-		"scopes":  auth.Scopes,
+		"scopes":  allowedScopes(user),
 		"days":    tokenDays,
+		// Tokens with any of these scopes last at most staff_days.
+		"staff_days": staffTokenDays,
 	})
 }
 
@@ -106,26 +123,40 @@ func (a *API) createAccessToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scopes := []string{auth.ScopeRead}
-	for _, s := range body.Scopes {
-		if !slices.Contains(auth.Scopes, s) {
-			respond.Error(w, http.StatusUnprocessableEntity, "There's no scope called "+strconv.Quote(s)+".")
-			return
-		}
+	add := func(s string) {
 		if !slices.Contains(scopes, s) {
 			scopes = append(scopes, s)
 		}
 	}
-	// Shipping a project that can't be filled in first isn't much use.
-	if slices.Contains(scopes, auth.ScopeShip) && !slices.Contains(scopes, auth.ScopeWrite) {
-		scopes = append(scopes, auth.ScopeWrite)
+	for _, s := range body.Scopes {
+		switch {
+		case !slices.Contains(auth.Scopes, s):
+			respond.Error(w, http.StatusUnprocessableEntity, "There's no scope called "+strconv.Quote(s)+".")
+			return
+		case !auth.ScopeAllowed(user.Role, s):
+			respond.Error(w, http.StatusForbidden, "Only people with the role it's for can give a token "+strconv.Quote(s)+".")
+			return
+		}
+		add(s)
+		for _, implied := range auth.ScopeImplies[s] {
+			add(implied)
+		}
 	}
 	slices.SortFunc(scopes, func(x, y string) int { return slices.Index(auth.Scopes, x) - slices.Index(auth.Scopes, y) })
 	days := body.ExpiresInDays
+	staff := slices.ContainsFunc(scopes, auth.StaffScope)
 	if days == 0 {
 		days = defaultTokenDays
+		if staff {
+			days = staffTokenDays
+		}
 	}
-	if !slices.Contains(tokenDays, days) {
+	switch {
+	case !slices.Contains(tokenDays, days):
 		respond.Error(w, http.StatusUnprocessableEntity, "Pick how long it lasts: 1, 7, 30 or 90 days.")
+		return
+	case staff && days > staffTokenDays:
+		respond.Error(w, http.StatusUnprocessableEntity, "A token with review or admin scopes can last "+strconv.Itoa(staffTokenDays)+" days at most.")
 		return
 	}
 

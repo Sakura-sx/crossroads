@@ -19,8 +19,9 @@ import (
 // Access tokens are how someone's own AI assistant uses their account through
 // the MCP server (api/mcp.go). Each is made by its owner while signed in, is
 // shown to them once, has scopes and an expiry, and can be revoked. They only
-// ever work on MCPPath: everything else still needs the session cookie, so a
-// leaked token can't buy anything, review anything, or change any setting.
+// ever sign anyone in on MCPPath, never on the API itself: the MCP server runs
+// each tool through the API's own routes, so every route's rules still apply,
+// and only the tools its scopes allow (api/mcp_catalog.go).
 
 // MCPPath is the one path an access token signs anyone in on.
 const MCPPath = "/api/mcp"
@@ -29,15 +30,73 @@ const MCPPath = "/api/mcp"
 // recognise one that was pasted somewhere it shouldn't be.
 const TokenPrefix = "xr_mcp_"
 
-// The scopes a token can have. Reading is always included; writing and
-// shipping are each opted into.
+// The scopes a token can have. Reading your own projects is always included;
+// everything else is opted into when the token is made.
 const (
 	ScopeRead  = "projects:read"
 	ScopeWrite = "projects:write"
 	ScopeShip  = "projects:ship"
+
+	// The rest of a participant's own account: what they have and see
+	// (account:read), changing their profile and the like (account:write),
+	// and spending tickets and opening boxes (shop:buy).
+	ScopeAccountRead  = "account:read"
+	ScopeAccountWrite = "account:write"
+	ScopeShop         = "shop:buy"
+
+	// Staff scopes, only for people with the role (ScopeAllowed), checked
+	// again on every call.
+	ScopeReviewRead  = "review:read"
+	ScopeReviewWrite = "review:write"
+	ScopeAdminRead   = "admin:read"
+	ScopeAdminWrite  = "admin:write"
+	ScopePayouts     = "admin:payouts" // money: HCB grants and reviewer pay
+	ScopeSuperadmin  = "superadmin"
 )
 
-var Scopes = []string{ScopeRead, ScopeWrite, ScopeShip}
+// Scopes is every scope, in the order Settings shows them.
+var Scopes = []string{
+	ScopeRead, ScopeWrite, ScopeShip,
+	ScopeAccountRead, ScopeAccountWrite, ScopeShop,
+	ScopeReviewRead, ScopeReviewWrite,
+	ScopeAdminRead, ScopeAdminWrite, ScopePayouts,
+	ScopeSuperadmin,
+}
+
+// ScopeImplies is what else each scope needs to be any use, added when a
+// token is made: writing needs reading.
+var ScopeImplies = map[string][]string{
+	ScopeShip:         {ScopeWrite},
+	ScopeAccountWrite: {ScopeAccountRead},
+	ScopeShop:         {ScopeAccountRead},
+	ScopeReviewWrite:  {ScopeReviewRead},
+	ScopeAdminWrite:   {ScopeAdminRead},
+	ScopePayouts:      {ScopeAdminRead},
+}
+
+// StaffScope says whether scope is for staff, which makes a token
+// short-lived.
+func StaffScope(scope string) bool {
+	switch scope {
+	case ScopeReviewRead, ScopeReviewWrite, ScopeAdminRead, ScopeAdminWrite, ScopePayouts, ScopeSuperadmin:
+		return true
+	}
+	return false
+}
+
+// ScopeAllowed says whether someone with role can use scope: the same roles
+// the routes behind it need (api.Routes).
+func ScopeAllowed(role db.UserRole, scope string) bool {
+	switch scope {
+	case ScopeReviewRead, ScopeReviewWrite:
+		return role == db.UserRoleReviewer || role.IsAdmin()
+	case ScopeAdminRead, ScopeAdminWrite, ScopePayouts:
+		return role.IsAdmin()
+	case ScopeSuperadmin:
+		return role == db.UserRoleSuperadmin
+	}
+	return slices.Contains(Scopes, scope)
+}
 
 // NewAccessToken returns a new token, and the hash and hint to store for it.
 // rand.Text is 26 base32 characters, 130 bits: too many to guess, so a fast
@@ -56,10 +115,12 @@ func Token(ctx context.Context) *db.AccessToken {
 	return token
 }
 
-// HasScope says whether the request's access token has scope.
+// HasScope says whether the request's access token has scope, and its owner
+// still has the role it needs: someone who stops being an admin stops being
+// one through their tokens at once.
 func HasScope(ctx context.Context, scope string) bool {
-	token := Token(ctx)
-	return token != nil && slices.Contains(token.Scopes, scope)
+	token, user := Token(ctx), User(ctx)
+	return token != nil && user != nil && slices.Contains(token.Scopes, scope) && ScopeAllowed(user.Role, scope)
 }
 
 // LoadAccessToken signs a request to MCPPath in with the access token in its
@@ -109,4 +170,11 @@ func unauthorized(w http.ResponseWriter, errorCode, message string) {
 	}
 	w.Header().Set("WWW-Authenticate", challenge)
 	respond.Error(w, http.StatusUnauthorized, message)
+}
+
+// WithToken is ctx as if its request had been signed in with token. It is for
+// a request made for an access token after its owner approved it on the site,
+// so it is checked and recorded as that token's.
+func WithToken(ctx context.Context, token *db.AccessToken) context.Context {
+	return context.WithValue(ctx, tokenKey{}, token)
 }

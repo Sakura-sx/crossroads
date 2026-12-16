@@ -68,7 +68,8 @@ func Vouch(r *http.Request) {
 }
 
 // Record is middleware that adds a 'request' row to the audit log for every
-// request but GET, HEAD and OPTIONS made by someone signed in or vouched for
+// request but GET, HEAD and OPTIONS (and the MCP server's own, whose tools'
+// requests come through here) made by someone signed in or vouched for
 // (Vouch): who was signed in, the route and its parameters, the JSON body if
 // the request succeeded, the status it got, and where it came from. Headers
 // aren't kept, so neither are the secrets Sidekick and the Slack bot send in
@@ -76,8 +77,11 @@ func Vouch(r *http.Request) {
 // done. Failing to record is logged, not shown to anyone.
 func (q *Requests) Record(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		switch {
+		case r.Method == http.MethodGet, r.Method == http.MethodHead, r.Method == http.MethodOptions,
+			// A call to the MCP server is recorded as the API request each
+			// tool makes (api/mcp.go), which is what changed anything.
+			r.URL.Path == auth.MCPPath:
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -148,6 +152,10 @@ func (q *Requests) record(r *http.Request, details map[string]any, body json.Raw
 	user := auth.User(r.Context())
 	if user != nil {
 		row.ActorID = &user.ID
+	}
+	// A request an assistant made through the MCP server says whose token.
+	if token := auth.Token(r.Context()); token != nil {
+		details["access_token"] = map[string]any{"id": token.ID, "name": clip(token.Name)}
 	}
 	if rctx := chi.RouteContext(r.Context()); rctx != nil {
 		details["route"] = rctx.RoutePattern()
