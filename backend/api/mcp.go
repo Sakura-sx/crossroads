@@ -660,7 +660,7 @@ func (a *API) mcpRequest(ctx context.Context, method, path string, query url.Val
 func serveRecovering(h http.Handler, w http.ResponseWriter, req *http.Request) (panicked bool) {
 	defer func() {
 		if p := recover(); p != nil {
-			log.Printf("panic serving %s %s for an assistant: %v\n%s", req.Method, req.URL.Path, p, debug.Stack())
+			log.Printf("panic in a request made for an assistant: %v\n%s", p, debug.Stack())
 			panicked = true
 		}
 	}()
@@ -870,7 +870,7 @@ func (a *API) auditToolCall(ctx context.Context, tool string, args json.RawMessa
 		err = a.Queries.AddAuditEvent(context.WithoutCancel(ctx), db.AddAuditEventParams{Kind: "assistant", ActorID: &user.ID, Details: b})
 	}
 	if err != nil {
-		log.Printf("recording %s's call to %s: %v", user.Name, tool, err)
+		log.Printf("recording user %d's call to %q: %v", user.ID, tool, err)
 	}
 }
 
