@@ -171,3 +171,10 @@ func unauthorized(w http.ResponseWriter, errorCode, message string) {
 	w.Header().Set("WWW-Authenticate", challenge)
 	respond.Error(w, http.StatusUnauthorized, message)
 }
+
+// WithToken is ctx as if its request had been signed in with token. It is for
+// a request made for an access token after its owner approved it on the site,
+// so it is checked and recorded as that token's.
+func WithToken(ctx context.Context, token *db.AccessToken) context.Context {
+	return context.WithValue(ctx, tokenKey{}, token)
+}

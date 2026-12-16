@@ -37,8 +37,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,6 +50,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/scherepi/crossroads-backend/auth"
+	"github.com/scherepi/crossroads-backend/db"
 	"github.com/scherepi/crossroads-backend/respond"
 )
 
@@ -225,17 +228,24 @@ func (a *API) mcpDispatch(ctx context.Context, req rpcRequest) (any, *rpcError) 
 			return nil, &rpcError{rpcInvalidParams, "There's no tool called " + strconv.Quote(params.Name) + "."}
 		}
 		tool := allMCPTools[i]
+		args := params.Arguments
+		if len(args) == 0 || string(args) == "null" {
+			args = json.RawMessage("{}")
+		}
 		if !auth.HasScope(ctx, tool.scope) {
+			a.auditToolCall(ctx, tool.name, args, "refused")
 			if auth.ScopeAllowed(auth.User(ctx).Role, tool.scope) {
 				return toolError(fmt.Sprintf("This access token can't use %s: it needs the %s scope. Make a token that has it in Settings on the Crossroads site.", tool.name, tool.scope)), nil
 			}
 			return toolError(fmt.Sprintf("%s is only for people whose role allows %s, and this account's doesn't.", tool.name, tool.scope)), nil
 		}
-		args := params.Arguments
-		if len(args) == 0 || string(args) == "null" {
-			args = json.RawMessage("{}")
+		result := tool.run(ctx, a, args)
+		outcome := "ok"
+		if result["isError"] == true {
+			outcome = "error"
 		}
-		return tool.run(ctx, a, args), nil
+		a.auditToolCall(ctx, tool.name, args, outcome)
+		return result, nil
 	case "prompts/list":
 		prompts := []map[string]any{}
 		for _, p := range assistantPrompts {
@@ -348,7 +358,7 @@ func withProjectID(properties map[string]any) map[string]any {
 var mcpTools = []mcpTool{
 	{
 		name: "whoami", title: "Who am I", scope: auth.ScopeRead, readOnly: true,
-		description: "The signed-in participant: their name, tickets, how many tickets an approved hour pays, and what this access token may do.",
+		description: "The signed-in person: their name, role, tickets, how many tickets an approved hour pays, and what this access token may do.",
 		schema:      objectSchema(map[string]any{}),
 		run: func(ctx context.Context, a *API, args json.RawMessage) map[string]any {
 			if msg := strictArgs(args, &struct{}{}); msg != "" {
@@ -357,6 +367,7 @@ var mcpTools = []mcpTool{
 			user, token := auth.User(ctx), auth.Token(ctx)
 			return toolJSON(map[string]any{
 				"name":             user.Name,
+				"role":             user.Role,
 				"tickets":          user.Stamps,
 				"tickets_per_hour": a.StampsPerHour,
 				"scopes":           token.Scopes,
@@ -634,6 +645,9 @@ func (a *API) mcpRequest(ctx context.Context, method, path string, query url.Val
 	}
 	rec := &recorder{header: http.Header{}}
 	a.mcpRouter().ServeHTTP(rec, req)
+	if rec.over {
+		return http.StatusInternalServerError, []byte(`{"error":"That answer was too big to pass on. Ask for less, with a shorter date range or a filter."}`), "application/json"
+	}
 	return cmpStatus(rec.status), rec.body.Bytes(), rec.header.Get("Content-Type")
 }
 
@@ -649,12 +663,23 @@ type recorder struct {
 	header http.Header
 	status int
 	body   bytes.Buffer
+	over   bool // it wrote more than maxRecorded, which isn't kept
 }
+
+// maxRecorded is the most of an answer mcpRequest keeps in memory. Answers
+// to assistants get cut far shorter (mcpMaxOutput); this is so a huge one
+// can't take the server's memory first.
+const maxRecorded = 16 << 20
 
 func (r *recorder) Header() http.Header { return r.header }
 func (r *recorder) Write(b []byte) (int, error) {
 	if r.status == 0 {
 		r.status = http.StatusOK
+	}
+	if r.over || r.body.Len()+len(b) > maxRecorded {
+		r.over = true
+		r.body.Reset()
+		return len(b), nil
 	}
 	return r.body.Write(b)
 }
@@ -702,7 +727,8 @@ func toolOutput(status int, body []byte, contentType string) map[string]any {
 var mcpRedacted = map[string]bool{
 	"email": true, "reviewer_email": true, "emails": true,
 	"address": true, "shipping_address": true,
-	"phone": true, "birthday": true,
+	"phone": true, "phone_number": true, "birthday": true,
+	"first_name": true, "last_name": true,
 	"ip": true, "user_agent": true,
 }
 
@@ -731,16 +757,67 @@ func toolJSON(v any) map[string]any {
 	if err != nil {
 		return toolError("Something went wrong on our end.")
 	}
-	text := string(b)
+	text := scrubEmails(string(b))
 	if len(text) > mcpMaxOutput {
-		text = text[:mcpMaxOutput] + "\n\n[Cut off here: the answer was too long. Ask for less, with a shorter date range or a filter.]"
+		text = strings.ToValidUTF8(text[:mcpMaxOutput], "") + "\n\n[Cut off here: the answer was too long. Ask for less, with a shorter date range or a filter.]"
 	}
 	return map[string]any{"content": []map[string]any{{"type": "text", "text": text}}}
 }
 
 func toolError(message string) map[string]any {
-	return map[string]any{"content": []map[string]any{{"type": "text", "text": message}}, "isError": true}
+	return map[string]any{"content": []map[string]any{{"type": "text", "text": scrubEmails(message)}}, "isError": true}
 }
+
+// emailPattern is anything that looks like an email address. mcpRedact hides
+// the fields that hold them; this catches the rest, in free text (a note, a
+// report's reason, an HCB name, an error message).
+var emailPattern = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}`)
+
+const hiddenEmail = "(email hidden)"
+
+func scrubEmails(text string) string {
+	if !strings.Contains(text, "@") {
+		return text
+	}
+	return emailPattern.ReplaceAllString(text, hiddenEmail)
+}
+
+// auditToolCall adds an 'assistant' row to the audit log for a tool call:
+// the requests a tool makes are recorded too (except reads), but this says
+// what the assistant asked for, including what it only looked at and what it
+// wasn't allowed to do.
+func (a *API) auditToolCall(ctx context.Context, tool string, args json.RawMessage, outcome string) {
+	user, token := auth.User(ctx), auth.Token(ctx)
+	if user == nil || token == nil {
+		return
+	}
+	details := map[string]any{
+		"tool":         tool,
+		"outcome":      outcome,
+		"access_token": map[string]any{"id": token.ID, "name": token.Name},
+	}
+	// Postgres can't store \u0000 in jsonb.
+	if len(args) <= maxAuditedArgs && json.Valid(args) && !bytes.Contains(args, []byte(`\u0000`)) {
+		details["arguments"] = args
+	} else {
+		details["arguments_bytes"] = len(args)
+	}
+	if caller, ok := ctx.Value(mcpCallerKey{}).(mcpCaller); ok {
+		r := &http.Request{RemoteAddr: caller.remoteAddr, Header: caller.header}
+		details["ip"] = auth.ClientIP(r)
+		details["user_agent"] = r.UserAgent()
+	}
+	b, err := json.Marshal(details)
+	if err == nil {
+		err = a.Queries.AddAuditEvent(context.WithoutCancel(ctx), db.AddAuditEventParams{Kind: "assistant", ActorID: &user.ID, Details: b})
+	}
+	if err != nil {
+		log.Printf("recording %s's call to %s: %v", user.Name, tool, err)
+	}
+}
+
+// maxAuditedArgs is the most of a tool call's arguments the audit log keeps.
+const maxAuditedArgs = 16 << 10
 
 // mcpLimiter is a token bucket per access token. It lives in memory: there's
 // one backend, and a restart forgiving everyone is fine.

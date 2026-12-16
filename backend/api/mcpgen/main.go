@@ -397,6 +397,7 @@ func (g *gen) schema(t types.Type, depth int) map[string]any {
 	if depth > 8 {
 		return map[string]any{}
 	}
+	t = types.Unalias(t)
 	if named, ok := t.(*types.Named); ok {
 		obj := named.Obj()
 		full := obj.Name()

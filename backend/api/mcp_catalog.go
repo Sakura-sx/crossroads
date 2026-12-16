@@ -43,8 +43,11 @@ type mcpEntry struct {
 	scope string
 	desc  string
 	// confirm makes the tool need confirmed_by_user: true, for anything that
-	// spends, can't be undone, or acts on other people.
+	// spends, can't be undone, or acts on other people. A staff tool that
+	// does (approve, set by buildRouteTool) goes further: the person approves
+	// it on the site, where the assistant can't do it for them.
 	confirm bool
+	approve bool
 	// fields adds to (or, with nil, takes away) the schema of an argument:
 	// descriptions, enums, query parameters mcpgen couldn't see.
 	fields map[string]map[string]any
@@ -85,35 +88,37 @@ func with(base map[string]map[string]any, more map[string]map[string]any) map[st
 
 var mcpCatalog = map[string]mcpEntry{
 	// Not tools.
-	"GET /api/riders":                            {why: "the landing page's, for people who aren't signed in"},
-	"POST /api/sidekick":                         {why: notSignedIn},
-	"POST /api/robert/webhook":                   {why: notSignedIn},
-	"GET /api/prereviews":                        {why: notSignedIn},
-	"POST /api/prereviews":                       {why: notSignedIn},
-	"POST /api/mcp":                              {why: "the MCP server itself"},
-	"GET /api/me":                                {why: handWritten + " (whoami)"},
-	"GET /api/hackatime/projects":                {why: handWritten},
-	"GET /api/projects":                          {why: handWritten},
-	"POST /api/projects":                         {why: handWritten},
-	"GET /api/projects/{projectID}":              {why: handWritten},
-	"PATCH /api/projects/{projectID}":            {why: handWritten},
-	"POST /api/projects/{projectID}/submissions": {why: handWritten + " (ship_project)"},
-	"GET /api/access-tokens":                     {why: tokenSafety},
-	"POST /api/access-tokens":                    {why: tokenSafety},
-	"DELETE /api/access-tokens/{tokenID}":        {why: tokenSafety},
-	"GET /api/assistant-prompts/{name}":          {why: "the server's prompts (prompts/get) are the same text"},
-	"POST /api/uploads":                          {why: "uploads are files, not JSON; link a public image instead"},
-	"GET /api/people/random":                     {why: uiBookkeeping},
-	"POST /api/special-stamps/{stampID}/seen":    {why: uiBookkeeping},
-	"POST /api/review/usage":                     {why: uiBookkeeping},
-	"GET /api/review/prereviews/batch":           {why: "for scripts/prereview.mjs; review_get_prereview_prompt is the same for an assistant"},
-	"GET /api/admin/hcb/connect":                 {why: browserOnly + ": connecting HCB is a sign-in on HCB's site"},
-	"GET /api/admin/hcb/callback":                {why: browserOnly + ": where HCB sends the browser back"},
-	"DELETE /api/admin/hcb/connection":           {why: browserOnly + ": connecting and disconnecting HCB stays with a person on the site"},
+	"GET /api/riders":                                {why: "the landing page's, for people who aren't signed in"},
+	"POST /api/sidekick":                             {why: notSignedIn},
+	"POST /api/robert/webhook":                       {why: notSignedIn},
+	"GET /api/prereviews":                            {why: notSignedIn},
+	"POST /api/prereviews":                           {why: notSignedIn},
+	"POST /api/mcp":                                  {why: "the MCP server itself"},
+	"GET /api/assistant-actions/{actionID}":          {why: "approving what an assistant asked is for its owner, on the site; get_assistant_action is the assistant's view"},
+	"POST /api/assistant-actions/{actionID}/approve": {why: "approving what an assistant asked is for its owner, on the site"},
+	"POST /api/assistant-actions/{actionID}/decline": {why: "deciding what an assistant asked is for its owner, on the site"},
+	"GET /api/me":                                    {why: handWritten + " (whoami)"},
+	"GET /api/hackatime/projects":                    {why: handWritten},
+	"GET /api/projects":                              {why: handWritten},
+	"POST /api/projects":                             {why: handWritten},
+	"GET /api/projects/{projectID}":                  {why: handWritten},
+	"PATCH /api/projects/{projectID}":                {why: handWritten},
+	"POST /api/projects/{projectID}/submissions":     {why: handWritten + " (ship_project)"},
+	"GET /api/access-tokens":                         {why: tokenSafety},
+	"POST /api/access-tokens":                        {why: tokenSafety},
+	"DELETE /api/access-tokens/{tokenID}":            {why: tokenSafety},
+	"GET /api/assistant-prompts/{name}":              {why: "the server's prompts (prompts/get) are the same text"},
+	"POST /api/uploads":                              {why: "uploads are files, not JSON; link a public image instead"},
+	"GET /api/people/random":                         {why: uiBookkeeping},
+	"POST /api/special-stamps/{stampID}/seen":        {why: uiBookkeeping},
+	"POST /api/review/usage":                         {why: uiBookkeeping},
+	"GET /api/review/prereviews/batch":               {why: "for scripts/prereview.mjs; review_get_prereview_prompt is the same for an assistant"},
+	"GET /api/admin/hcb/connect":                     {why: browserOnly + ": connecting HCB is a sign-in on HCB's site"},
+	"GET /api/admin/hcb/callback":                    {why: browserOnly + ": where HCB sends the browser back"},
+	"DELETE /api/admin/hcb/connection":               {why: browserOnly + ": connecting and disconnecting HCB stays with a person on the site"},
 
 	// Projects, past what mcp.go's tools do.
-	"DELETE /api/projects/{projectID}": {tool: "delete_project", scope: auth.ScopeWrite, confirm: true,
-		desc: "Deletes one of the participant's projects for good. Only a project that's never been shipped can be deleted."},
+	"DELETE /api/projects/{projectID}": {why: "deleting a project stays on the site: a token made for editing projects shouldn't be able to"},
 	"POST /api/projects/{projectID}/submissions/{submissionID}/recount": {tool: "recount_ship", scope: auth.ScopeShip,
 		desc: "Adds the Hackatime time tracked since shipping to a ship that's still waiting for its first review. It keeps its place in the queue."},
 
@@ -178,7 +183,7 @@ var mcpCatalog = map[string]mcpEntry{
 	"GET /api/review/bonuses":        {tool: "review_get_bonuses", scope: auth.ScopeReviewRead, desc: "The reviewer's own reviews today and this week toward bonuses, and who's in the lead."},
 	"GET /api/review/reviewer-stats": {tool: "review_get_reviewer_stats", scope: auth.ScopeReviewRead, desc: "How many reviews each reviewer made in a period, by stage.", fields: dateRange},
 	"GET /api/review/reviews": {tool: "review_list_reviews", scope: auth.ScopeReviewRead, desc: "Every review in a period, oldest first: the reviewer's own, or (admins) anyone's.",
-		fields: with(dateRange, map[string]map[string]any{"reviewer": {"description": "A reviewer's user id, for admins; leave out for your own."}})},
+		fields: with(dateRange, map[string]map[string]any{"reviewer": {"type": "integer", "minimum": 1, "description": "A reviewer's user id, for admins; leave out for your own."}})},
 	"GET /api/review/insights": {tool: "review_get_insights", scope: auth.ScopeReviewRead, desc: "Review stats for a period: what's waiting, decisions and rejection rates, where ships got to, how long reviews take.", fields: dateRange},
 	"GET /api/review/submissions/{submissionID}": {tool: "review_get_ship", scope: auth.ScopeReviewRead,
 		desc:   "Everything about one ship for reviewing it: the project and its earlier ships, the timeline, who made it, Hackatime now, the automatic checks, and who holds the claim.",
@@ -190,7 +195,7 @@ var mcpCatalog = map[string]mcpEntry{
 		fields: map[string]map[string]any{"scope": {"enum": []string{"mine", "all"}}, "status": {"enum": []string{"approved", "rejected"}}}},
 	"GET /api/review/prereviews/prompt": {tool: "review_get_prereview_prompt", scope: auth.ScopeReviewRead,
 		desc:   "Instructions and ship details for writing pre-reviews (notes for the human reviewer, not decisions) of ships in the queue. Save them with review_save_prereviews.",
-		fields: map[string]map[string]any{"limit": {"description": "How many ships, 1 to 50 (10)."}, "all": {"enum": []string{"1"}, "description": "\"1\" includes ships that already have one."}}},
+		fields: map[string]map[string]any{"limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "How many ships (10)."}, "all": {"enum": []string{"1"}, "description": "\"1\" includes ships that already have one."}}},
 	"GET /api/review/projects/{projectID}": {tool: "review_get_latest_ship", scope: auth.ScopeReviewRead, desc: "A project's latest ship, at whatever stage: use its id with review_get_ship."},
 	"GET /api/review/templates":            {tool: "review_list_templates", scope: auth.ScopeReviewRead, desc: "The shared feedback templates reviewers use."},
 
@@ -230,22 +235,22 @@ var mcpCatalog = map[string]mcpEntry{
 		desc: "Takes back a Stamp of Excellence given by mistake (admins, or the reviewer who gave it)."},
 	"PUT /api/review/users/{userID}/note": {tool: "review_set_person_note", scope: auth.ScopeReviewWrite, confirm: true,
 		desc: "Sets the note about a person that reviewers see on all their ships. \"\" clears it."},
-	"POST /api/review/templates":                {tool: "review_create_template", scope: auth.ScopeReviewWrite, desc: "Adds a shared feedback template.", required: []string{"title", "body"}},
-	"PATCH /api/review/templates/{templateID}":  {tool: "review_update_template", scope: auth.ScopeReviewWrite, desc: "Changes a shared feedback template."},
+	"POST /api/review/templates":                {tool: "review_create_template", scope: auth.ScopeReviewWrite, confirm: true, desc: "Adds a feedback template every reviewer shares.", required: []string{"title", "body"}},
+	"PATCH /api/review/templates/{templateID}":  {tool: "review_update_template", scope: auth.ScopeReviewWrite, confirm: true, desc: "Changes a feedback template every reviewer shares."},
 	"DELETE /api/review/templates/{templateID}": {tool: "review_delete_template", scope: auth.ScopeReviewWrite, confirm: true, desc: "Deletes a shared feedback template."},
 
 	// Admin: reading.
 	"GET /api/admin/activity": {tool: "admin_get_activity", scope: auth.ScopeAdminRead, desc: "How much participants work on their projects and use the platform, per day.",
-		fields: map[string]map[string]any{"days": {"description": "How many days back (30)."}, "min_minutes": {"description": "Minutes in a day to count as active (0)."}}},
-	"GET /api/admin/users": {tool: "admin_list_users", scope: auth.ScopeAdminRead, desc: "Finds people by part of their name or email, or their Slack ID. Without q, the newest 50. Emails aren't shown to assistants.",
-		fields: map[string]map[string]any{"q": {"description": "Part of a name or email, or a whole Slack ID."}}},
+		fields: map[string]map[string]any{"days": {"type": "integer", "minimum": 1, "description": "How many days back (30)."}, "min_minutes": {"type": "integer", "minimum": 0, "description": "Minutes in a day to count as active (0)."}}},
+	"GET /api/admin/users": {tool: "admin_list_users", scope: auth.ScopeAdminRead, desc: "Finds people by part of their name, or their whole Slack ID. Without q, the newest 50. Emails aren't shown to assistants, nor searched.",
+		fields: map[string]map[string]any{"q": {"description": "Part of a name, or a whole Slack ID."}}},
 	"GET /api/admin/profile-reports": {tool: "admin_list_profile_reports", scope: auth.ScopeAdminRead, desc: "Open profile reports, oldest first."},
 	"GET /api/admin/review-settings": {tool: "admin_get_review_settings", scope: auth.ScopeAdminRead, desc: "The fraud check and pre-review settings."},
 	"GET /api/admin/reviewer-stats":  {tool: "admin_get_reviewer_stats", scope: auth.ScopeAdminRead, desc: "Reviews each person made in a period, by stage: what reviewers are paid by.", fields: dateRange},
 	"GET /api/admin/reviews": {tool: "admin_list_reviews", scope: auth.ScopeAdminRead, desc: "Every review in a period, oldest first.",
-		fields: with(dateRange, map[string]map[string]any{"reviewer": {"description": "Only this reviewer's, by user id."}})},
+		fields: with(dateRange, map[string]map[string]any{"reviewer": {"type": "integer", "minimum": 1, "description": "Only this reviewer's, by user id."}})},
 	"GET /api/admin/usage": {tool: "admin_get_usage", scope: auth.ScopeAdminRead, desc: "How the review tools were used in a period, by person, and reviews by weekday and hour.",
-		fields: with(dateRange, map[string]map[string]any{"reviewer": {"description": "Only this reviewer, by user id."}})},
+		fields: with(dateRange, map[string]map[string]any{"reviewer": {"type": "integer", "minimum": 1, "description": "Only this reviewer, by user id."}})},
 	"GET /api/admin/event-poll":          {tool: "admin_get_event_poll", scope: auth.ScopeAdminRead, desc: "Every event poll response with each person's logged and shipped hours.", fields: csvHidden},
 	"GET /api/admin/role-invites":        {tool: "admin_list_role_invites", scope: auth.ScopeAdminRead, desc: "Roles waiting for people who haven't signed in yet."},
 	"GET /api/admin/special-stamp-types": {tool: "admin_list_special_stamp_types", scope: auth.ScopeAdminRead, desc: "Every special stamp type, with supply, how many were issued, and claim codes."},
@@ -284,7 +289,7 @@ var mcpCatalog = map[string]mcpEntry{
 		desc: "Replaces a box type's whole drop table. At least one stamp type in it has to be unlimited."},
 	"PUT /api/admin/derby": {tool: "admin_set_derby", scope: auth.ScopeAdminWrite, confirm: true,
 		desc: "Sets all of the reviewer derby's settings and who's in it. Read admin_get_derby first and send every field."},
-	"POST /api/admin/milestones": {tool: "admin_create_milestone", scope: auth.ScopeAdminWrite, confirm: true,
+	"POST /api/admin/milestones": {tool: "admin_create_milestone", scope: auth.ScopeAdminWrite, confirm: true, fields: map[string]map[string]any{"id": hideField},
 		desc: "Adds a milestone. Its box goes straight away to everyone (or every project) already past it."},
 	"POST /api/admin/shop-items": {tool: "admin_create_shop_item", scope: auth.ScopeAdminWrite, confirm: true, desc: "Adds a shop item."},
 	"PATCH /api/admin/shop-items/{itemID}": {tool: "admin_update_shop_item", scope: auth.ScopeAdminWrite, confirm: true,
@@ -293,7 +298,7 @@ var mcpCatalog = map[string]mcpEntry{
 		desc: "Marks an order fulfilled or cancelled. Cancelling refunds its tickets, restocks the item, and gives back a coupon it used."},
 
 	// Admin: money.
-	"PATCH /api/admin/hcb/settings": {tool: "admin_update_hcb_settings", scope: auth.ScopePayouts, confirm: true,
+	"PATCH /api/admin/hcb/settings": {tool: "superadmin_update_hcb_settings", scope: auth.ScopeSuperadmin, confirm: true,
 		desc: "For superadmins: turns automatic HCB grant sending on or off, and its caps in cents."},
 	"POST /api/admin/hcb/grants": {tool: "admin_send_hcb_grant", scope: auth.ScopePayouts, confirm: true, required: []string{"order_ids"},
 		desc: "Sends real money: one person's pending orders of one grant item, as one HCB card grant, now."},
@@ -321,9 +326,9 @@ var mcpCatalog = map[string]mcpEntry{
 		desc: "Everything that's happened on the platform, newest first, a page at a time. IPs, user agents and emails aren't shown to assistants.",
 		fields: map[string]map[string]any{
 			"kind":   {"description": "Only these kinds or groups, comma separated (like stamps or stamps.payout)."},
-			"user":   {"type": "string", "description": "Only what this user id did or had happen to them."},
-			"before": {"type": "string", "description": "The next page: the last id of this one."},
-			"limit":  {"description": "1 to 500 (100)."},
+			"user":   {"type": "integer", "minimum": 1, "description": "Only what this user id did or had happen to them."},
+			"before": {"type": "integer", "minimum": 1, "description": "The next page: the last id of this one."},
+			"limit":  {"type": "integer", "minimum": 1, "maximum": 500, "description": "How many (100)."},
 		}},
 	"GET /api/superadmin/announcements":                  {tool: "superadmin_list_announcements", scope: auth.ScopeSuperadmin, desc: "Every Slack announcement, drafts first, with clicks."},
 	"POST /api/superadmin/announcements":                 {tool: "superadmin_create_announcement", scope: auth.ScopeSuperadmin, desc: "Writes a new announcement draft. It isn't posted until superadmin_post_announcement."},
@@ -402,6 +407,10 @@ func buildRouteTool(r mcpRoute, e mcpEntry) (routeTool, error) {
 		return routeTool{}, fmt.Errorf("no description")
 	}
 	t := routeTool{mcpEntry: e, route: r}
+	t.approve = e.confirm && auth.StaffScope(e.scope)
+	if t.approve {
+		t.desc += approvalNote
+	}
 	props := map[string]any{}
 	required := []string{}
 	for _, seg := range strings.Split(r.Pattern, "/") {
@@ -483,7 +492,7 @@ func buildRouteTool(r mcpRoute, e mcpEntry) (routeTool, error) {
 		}
 		required = append(required, name)
 	}
-	if e.confirm {
+	if e.confirm && !t.approve {
 		if err := add("confirmed_by_user", confirmProperty); err != nil {
 			return t, err
 		}
@@ -510,13 +519,17 @@ func snake(name string) string {
 	return b.String()
 }
 
+// approvalNote ends the description of a tool whose owner approves it on the
+// site. The approval page leaves it off: it's for the assistant.
+const approvalNote = " It doesn't happen until the person approves it on the Crossroads site: this gives you the link to send them."
+
 // allMCPTools is every tool: mcp.go's, then one for each route the catalog
 // makes one. It's filled in by init, since the tools reach the router, which
 // reaches the MCP server, which lists them.
 var allMCPTools []mcpTool
 
 func init() {
-	allMCPTools = slices.Clone(mcpTools)
+	allMCPTools = append(slices.Clone(mcpTools), getAssistantActionTool)
 	tools, errs := routeTools()
 	for _, err := range errs {
 		log.Printf("mcp: %v", err)
@@ -552,47 +565,54 @@ func toolTitle(name string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// run checks the arguments against the tool's schema as far as the handler
-// won't (which ones there are, which are needed, the confirmation), turns
-// them into the route's request, and makes it.
-func (t routeTool) run(ctx context.Context, a *API, raw json.RawMessage) map[string]any {
+// mcpCall is the API request a tool makes.
+type mcpCall struct {
+	method, path string
+	query        url.Values
+	body         any // json.RawMessage, a map of fields, or nil
+}
+
+// prepare checks the arguments against the tool's schema as far as the
+// handler won't (which ones there are, which are needed, the confirmation),
+// and turns them into the route's request. It also returns the arguments,
+// without confirmed_by_user, or a problem to show.
+func (t routeTool) prepare(raw json.RawMessage) (mcpCall, map[string]json.RawMessage, string) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var args map[string]json.RawMessage
 	if err := decoder.Decode(&args); err != nil || args == nil {
-		return toolError("Send this tool's arguments as a JSON object.")
+		return mcpCall{}, nil, "Send this tool's arguments as a JSON object."
 	}
 	props := t.schema["properties"].(map[string]any)
 	for name := range args {
 		if _, ok := props[name]; !ok {
-			return toolError(fmt.Sprintf("%s doesn't take %s. It takes: %s.", t.tool, strconv.Quote(name), strings.Join(slices.Sorted(maps.Keys(props)), ", ")))
+			return mcpCall{}, nil, fmt.Sprintf("%s doesn't take %s. It takes: %s.", t.tool, strconv.Quote(name), strings.Join(slices.Sorted(maps.Keys(props)), ", "))
 		}
 	}
 	required, _ := t.schema["required"].([]string)
 	for _, name := range required {
 		if v, ok := args[name]; !ok || string(v) == "null" {
-			return toolError(fmt.Sprintf("%s needs %s.", t.tool, name))
+			return mcpCall{}, nil, fmt.Sprintf("%s needs %s.", t.tool, name)
 		}
 	}
-	if t.confirm && string(args["confirmed_by_user"]) != "true" {
-		return toolError("Nothing was done. Show the person exactly what this will do and ask them first; call it again with confirmed_by_user set to true only once they've said yes.")
+	if t.confirm && !t.approve && string(args["confirmed_by_user"]) != "true" {
+		return mcpCall{}, nil, "Nothing was done. Show the person exactly what this will do and ask them first; call it again with confirmed_by_user set to true only once they've said yes."
 	}
 
-	path := t.route.Pattern
+	call := mcpCall{method: t.route.Method, path: t.route.Pattern, query: url.Values{}}
 	for _, p := range t.pathParams {
 		var value string
 		if p.integer {
 			var n int64
 			if err := json.Unmarshal(args[p.arg], &n); err != nil || n < 1 {
-				return toolError(p.arg + " has to be a positive whole number: an id from another tool.")
+				return mcpCall{}, nil, p.arg + " has to be a positive whole number: an id from another tool."
 			}
 			value = strconv.FormatInt(n, 10)
 		} else if err := json.Unmarshal(args[p.arg], &value); err != nil || value == "" {
-			return toolError(p.arg + " has to be text.")
+			return mcpCall{}, nil, p.arg + " has to be text."
 		}
-		path = strings.Replace(path, "{"+p.name+"}", url.PathEscape(value), 1)
+		call.path = strings.Replace(call.path, "{"+p.name+"}", url.PathEscape(value), 1)
 	}
-	query := url.Values{}
 	for _, name := range t.query {
 		v, ok := args[name]
 		if !ok || string(v) == "null" {
@@ -602,17 +622,16 @@ func (t routeTool) run(ctx context.Context, a *API, raw json.RawMessage) map[str
 		if err := json.Unmarshal(v, &s); err != nil {
 			// A number or true/false is fine as it's written.
 			if v[0] == '{' || v[0] == '[' || v[0] == '"' {
-				return toolError(name + " has to be text, a number, or true or false.")
+				return mcpCall{}, nil, name + " has to be text, a number, or true or false."
 			}
 			s = string(v)
 		}
-		query.Set(name, s)
+		call.query.Set(name, s)
 	}
-	var body any
 	switch {
 	case t.bodyKey != "":
 		if v, ok := args[t.bodyKey]; ok {
-			body = v
+			call.body = v
 		}
 	case t.route.Body != "":
 		fields := map[string]json.RawMessage{}
@@ -621,8 +640,22 @@ func (t routeTool) run(ctx context.Context, a *API, raw json.RawMessage) map[str
 				fields[name] = v
 			}
 		}
-		body = fields
+		call.body = fields
 	}
-	status, out, contentType := a.mcpRequest(ctx, t.route.Method, path, query, body)
+	delete(args, "confirmed_by_user")
+	return call, args, ""
+}
+
+// run makes the tool's request, or, for one that needs approving, asks the
+// person to approve it on the site (assistant_actions.go).
+func (t routeTool) run(ctx context.Context, a *API, raw json.RawMessage) map[string]any {
+	call, args, problem := t.prepare(raw)
+	if problem != "" {
+		return toolError(problem)
+	}
+	if t.approve {
+		return a.requestApproval(ctx, t, call, args)
+	}
+	status, out, contentType := a.mcpRequest(ctx, call.method, call.path, call.query, call.body)
 	return toolOutput(status, out, contentType)
 }

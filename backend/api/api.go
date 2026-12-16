@@ -137,6 +137,10 @@ func (a *API) signedInRoutes(r chi.Router) {
 	r.Post("/access-tokens", a.createAccessToken)
 	r.Delete("/access-tokens/{tokenID}", a.revokeAccessToken)
 	r.Get("/assistant-prompts/{name}", a.assistantPromptRoute)
+	// What an assistant asked to do that its owner approves first (assistant_actions.go).
+	r.Get("/assistant-actions/{actionID}", a.getAssistantAction)
+	r.Post("/assistant-actions/{actionID}/approve", a.approveAssistantAction)
+	r.Post("/assistant-actions/{actionID}/decline", a.declineAssistantAction)
 	r.Get("/community", a.community)
 	r.Get("/event-poll", a.eventPoll)
 	r.Put("/event-poll/vote", a.voteEventDate)

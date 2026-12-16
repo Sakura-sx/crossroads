@@ -24,17 +24,18 @@ Streamable HTTP, stateless: one JSON-RPC request per POST, one JSON response, no
 
 ## Tools
 
-Seven are written by hand in `mcp.go`, for the project flow the prompts drive:
+Eight are written by hand, for the project flow the prompts drive and for staff approvals:
 
 | Tool | Scope | What it does |
 |---|---|---|
-| `whoami` | `projects:read` | Name, tickets, tickets per hour, the token's scopes and expiry. Never email or address. |
+| `whoami` | `projects:read` | Name, role, tickets, tickets per hour, the token's scopes and expiry. Never email or address. |
 | `list_hackatime_projects` | `projects:read` | `GET /api/hackatime/projects` |
 | `list_projects` | `projects:read` | `GET /api/projects` |
 | `get_project` | `projects:read` | `GET /api/projects/{id}`, plus `ship_check` (ready, or what's missing) and its link |
 | `create_project` | `projects:write` | `POST /api/projects` |
 | `update_project` | `projects:write` | `PATCH /api/projects/{id}` |
 | `ship_project` | `projects:ship` | `POST /api/projects/{id}/submissions`, only with `confirmed_by_user: true` |
+| `get_assistant_action` | `projects:read` | Whether the person approved a staff action the assistant asked for, and how it went (`assistant_actions.go`) |
 
 The rest, over a hundred, are the API's own routes (`mcp_catalog.go`):
 
@@ -44,13 +45,13 @@ The rest, over a hundred, are the API's own routes (`mcp_catalog.go`):
 
 | Prefix | Scopes | Covers |
 |---|---|---|
-| (none) | `account:read`, `account:write`, `shop:buy`, `projects:*` | Your shop, orders, boxes, stamps, profile, votes, stars, derby pick; buying and opening boxes; deleting a project and recounting a ship |
+| (none) | `account:read`, `account:write`, `shop:buy`, `projects:*` | Your shop, orders, boxes, stamps, profile, votes, stars, derby pick; buying and opening boxes; recounting a ship |
 | `review_` | `review:read`, `review:write` | Queues, ships, stats, pay and invoices, claiming, decisions, comments, reopening, hard reject checks, pre-reviews, templates |
 | `admin_` | `admin:read`, `admin:write` | Activity, people, reports, roles, review settings, stamps and boxes, derby, milestones, shop items, orders |
-| `admin_` | `admin:payouts` | HCB grants and settings, reviewer pay, invoices, crunch periods: anything that moves money |
-| `superadmin_` | `superadmin` | The audit log and Slack announcements |
+| `admin_` | `admin:payouts` | HCB grants, reviewer pay, invoices, crunch periods: anything that moves money |
+| `superadmin_` | `superadmin` | The audit log, Slack announcements, and HCB's settings (which org and how grants are made) |
 
-Not tools: routes other services call with their own secret, the access-token routes, uploads (files, not JSON), the site's own bookkeeping (usage pings, "seen"), and connecting HCB (an OAuth sign-in on HCB's site). Each says why in the catalog.
+Not tools: routes other services call with their own secret, the access-token and approval routes, deleting a project (only on the site: it can't be undone), uploads (files, not JSON), the site's own bookkeeping (usage pings, "seen"), and connecting HCB (an OAuth sign-in on HCB's site). Each says why in the catalog.
 
 Every tool, hand-written or not, is a request to the API's own router (`mcpRequest`), signed in as the token's owner. The route's role check (`auth.RequireRole`), its handler's rules (whose project it is, what can change in review, what a reviewer can decide, what a ship needs) and the audit log all apply exactly as when they click the button on the site, in one place. A handler's error comes back as a tool error with the message the site shows.
 
@@ -61,20 +62,24 @@ Every tool, hand-written or not, is a request to the API's own router (`mcpReque
 - **Stored as hashes.** Tokens are `xr_mcp_` + 26 base32 characters (130 bits, from `crypto/rand`). Only the SHA-256 is kept, like sessions; the list shows the last four characters. The prefix lets secret scanners spot one pasted into a repo.
 - **Scopes.** Reading your projects always; everything else is opted into, and writing brings its reading (`auth.ScopeImplies`). `tools/list` only shows what the token may use, and `tools/call` checks again.
 - **Staff scopes follow the role.** `review:*` needs reviewer or admin, `admin:*` admin, `superadmin` superadmin (`auth.ScopeAllowed`). Settings only offers what someone's role allows, making a token refuses the rest, and `auth.HasScope` checks the owner's role on every call, so someone who loses a role loses it through their tokens at once. Behind that, each route still has its own `RequireRole`. A token with any staff scope lasts 7 days at most.
-- **Personal details stay out.** `mcpRedact` replaces `email`, `address`, `shipping_address`, `ip`, `user_agent` and the like, wherever they are in an answer (the audit log's bodies included), with "(hidden from assistants)". Names and Slack IDs stay; staff work needs them. Participants are teenagers, and their details shouldn't go to an AI provider because a staffer's assistant listed orders.
-- **Asking first.** Every tool that spends tickets or money, can't be undone, or acts on other people needs `confirmed_by_user: true` and is annotated destructive. Every `admin:write`, `admin:payouts` and HCB tool does (a test checks). Review decisions do, and the server's instructions say a person makes every review decision.
+- **Personal details stay out.** `mcpRedact` replaces `email`, `address`, `shipping_address`, `phone_number`, `first_name`, `last_name`, `ip`, `user_agent` and the like, wherever they are in an answer (the audit log's bodies included), with "(hidden from assistants)". Anything that looks like an email anywhere else in a tool's text, error messages included, becomes "(email hidden)". `admin_list_users` doesn't search emails for a token, so an assistant can't work one out by guessing. Names and Slack IDs stay; staff work needs them. Participants are teenagers, and their details shouldn't go to an AI provider because a staffer's assistant listed orders.
+- **Asking first.** Every tool that spends tickets or money, can't be undone, or acts on other people is annotated destructive and asks first. A participant's (buying, opening a box, shipping) needs `confirmed_by_user: true`.
+- **Staff writes are approved on the site.** An assistant sets `confirmed_by_user` itself, so text it reads (a project description, a report's reason, a profile) could talk it into setting it, and a staffer's token can move tickets and money. So every `admin:*` and `superadmin` write, and `review_decide`, doesn't act (`mcpEntry.approve`, a test checks; the exceptions are writing an announcement draft and sending a test to yourself). It saves the exact request it would make in `assistant_actions` and answers with a link, `/assistant-actions/{id}`. The person opens it, signed in, sees the tool and its arguments, and approves or declines. Only the session cookie works there, never a token, so the assistant can't approve for them. Approving makes the saved request once, as them, through the same router, after checking again that the token is still live and still has the scope and that their role still allows it. Actions expire after 15 minutes, at most 20 wait at once, and the assistant checks how it went with `get_assistant_action`. A reviewer's queue work (claiming, skipping, notes, pre-reviews) doesn't wait: it decides nothing.
 - **Expiry and limits.** 1, 7, 30 (default) or 90 days. Five working tokens per person, and 20 made a day, revoked ones included. Revoking takes effect on the next request. `last_used_at` is updated at most once a minute.
 - **Shipping needs a yes.** `ship_project` is annotated destructive (clients ask before running it), refuses unless `confirmed_by_user` is `true`, and its description and every prompt tell the assistant to show a summary and wait for the person's yes first.
-- **Big answers are cut.** A tool's text stops at 200 KB, with a note to ask for less.
+- **Big answers are cut.** A tool's text stops at 200 KB (on a whole character), with a note to ask for less. A route's answer over 16 MB isn't kept in memory at all.
 - **Prompts never contain a token.** Prompts get pasted into chats; they tell the assistant to send the person to Settings if it isn't connected, and never to ask for the token.
 - **Abuse limits.** 60 calls a minute per token (burst 20, in memory), request bodies up to 256 KB, a browser `Origin` other than the site is refused (DNS rebinding), unknown `MCP-Protocol-Version` is `400`, and tool arguments with unknown fields are refused.
-- **Audit log.** Each change a tool makes is recorded as the API request it made (`API.Audit`, the same `audit.Requests.Record` main.go uses): the route, its parameters, the body, the person it was about, the caller's IP and user agent, and `access_token` (id and name). The call to `/api/mcp` itself isn't recorded, since it's those requests that change anything. Headers, so tokens, never are.
+- **Audit log.** Every tool call is an `assistant` row: the tool, its arguments (up to 16 KB), whether it worked, was an error or was refused, `access_token` (id and name), and the caller's IP and user agent, reads included. Each change a tool makes is also recorded as the API request it made (`API.Audit`, the same `audit.Requests.Record` main.go uses): the route, its parameters, the body, the person it was about, and `access_token`. An approved action's request carries the token that asked and the IP of the person who approved it. The raw call to `/api/mcp` isn't recorded. Headers, so tokens, never are.
 
 - **Visits.** `visits.Record` runs before the token middleware, so an assistant's calls don't count as the person visiting the site.
 - **OAuth discovery.** Clients that get a `401` look for `/.well-known/oauth-protected-resource`. The frontend answers that (and `oauth-authorization-server`) with a JSON `404` (`platform/src/routes/.well-known/`), so they show the server's message instead of failing to parse a page.
-- **`confirmed_by_user` is a guard rail, not a lock.** The assistant sets it, so text in a repo or a project description could talk one into it. The real protections are that each power is opt-in per token, staff tokens are short-lived, clients ask before running a tool marked destructive, and every change is in the audit log with the token that made it.
+- **`confirmed_by_user` is a guard rail, not a lock.** The assistant sets it, so text in a repo or a project description could talk one into it. For a participant's own projects and tickets that's acceptable: each power is opt-in per token, clients ask before running a tool marked destructive, and every change is in the audit log with the token that made it. For staff it isn't, which is why their writes are approved on the site.
 
 ## Not done yet
+
+- A stolen session can still make a staff token. Asking again (a Slack DM to confirm) when a staff token is made would close that.
+- Reviewer pay decisions through `review_decide` are approved like the rest, but the approval page shows the raw arguments, not the ship. Showing the ship there would help.
 
 - OAuth (so clients can connect without copying a token). The server answers `401` with a `Bearer` challenge but has no `/.well-known/oauth-protected-resource`.
 - CSV exports through MCP: the `format=csv` parameters are left out, and tools answer JSON.

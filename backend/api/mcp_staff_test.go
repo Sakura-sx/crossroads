@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -115,31 +116,84 @@ func TestMCPStaffTools(t *testing.T) {
 	}
 
 	write := e.newToken(t, admin, "admin:write")
-	// Arguments are checked before anything happens.
+	// Arguments are checked before anything is asked for. Staff writes don't
+	// take confirmed_by_user: their owner approves them on the site.
 	for _, args := range []map[string]any{
-		{"user_id": participant.ID, "amount": 5, "note": "thanks"},                                       // not confirmed
-		{"user_id": participant.ID, "amount": 5, "note": "thanks", "confirmed_by_user": false},           // not confirmed
-		{"user_id": participant.ID, "amount": 5, "confirmed_by_user": true},                              // no note
-		{"user_id": 0, "amount": 5, "note": "thanks", "confirmed_by_user": true},                         // no such id
-		{"user_id": participant.ID, "amount": 5, "note": "thanks", "confirmed_by_user": true, "x": true}, // unknown
+		{"user_id": participant.ID, "amount": 5},                                              // no note
+		{"user_id": 0, "amount": 5, "note": "thanks"},                                         // no such id
+		{"user_id": participant.ID, "amount": 5, "note": "thanks", "x": true},                 // unknown
+		{"user_id": participant.ID, "amount": 5, "note": "thanks", "confirmed_by_user": true}, // the assistant can't say yes for them
 	} {
 		if text, isErr := e.tool(t, write, "admin_adjust_tickets", args); !isErr {
 			t.Errorf("%v went through: %s", args, text)
 		}
 	}
+	// A good call changes nothing until the admin approves it.
+	adjust := map[string]any{"user_id": participant.ID, "amount": 5, "note": "thanks"}
+	action := e.askApproval(t, write, "admin_adjust_tickets", adjust)
 	if stamps := e.stampsOf(t, participant.ID); stamps != 0 {
-		t.Fatalf("tickets changed to %d before anyone confirmed", stamps)
+		t.Fatalf("tickets changed to %d before anyone approved", stamps)
 	}
-	if text, isErr := e.tool(t, write, "admin_adjust_tickets", map[string]any{"user_id": participant.ID, "amount": 5, "note": "thanks", "confirmed_by_user": true}); isErr {
-		t.Fatalf("adjusting: %s", text)
+	if text, isErr := e.tool(t, write, "get_assistant_action", map[string]any{"action_id": action}); isErr || !strings.Contains(text, `"pending"`) || !strings.Contains(text, "/assistant-actions/") {
+		t.Errorf("checking a pending action: %s", text)
+	}
+	// Only its owner can see or decide it.
+	otherAdmin := e.newUser(t, "UOTHERADMIN")
+	if _, err := e.pool.Exec(context.Background(), "update users set role = 'admin' where id = $1", otherAdmin.ID); err != nil {
+		t.Fatal(err)
+	}
+	otherAdmin.Role = db.UserRoleAdmin
+	e.mustCall(t, otherAdmin, http.StatusNotFound, "GET", actionPath(action, ""), nil, nil)
+	e.mustCall(t, otherAdmin, http.StatusNotFound, "POST", actionPath(action, "/approve"), nil, nil)
+	var seen assistantAction
+	e.mustCall(t, admin, http.StatusOK, "GET", actionPath(action, ""), nil, &seen)
+	if seen.Tool != "admin_adjust_tickets" || seen.Status != "pending" || seen.TokenName != "Claude Code" || seen.Arguments["note"] != "thanks" {
+		t.Errorf("the approval page sees %+v", seen)
+	}
+	e.mustCall(t, admin, http.StatusOK, "POST", actionPath(action, "/approve"), nil, &seen)
+	if seen.Status != "done" || seen.ResultStatus == nil || *seen.ResultStatus >= 400 {
+		t.Errorf("approved: %+v", seen)
 	}
 	if stamps := e.stampsOf(t, participant.ID); stamps != 5 {
 		t.Errorf("tickets %d", stamps)
 	}
-	// A body that isn't an object goes in its own argument.
-	if text, isErr := e.tool(t, write, "admin_set_box_drops", map[string]any{"box_type_id": 999999, "drops": []any{}, "confirmed_by_user": true}); !isErr || strings.Contains(text, "doesn't take") {
-		t.Errorf("drops for no box: %s", text)
+	// Once.
+	e.mustCall(t, admin, http.StatusConflict, "POST", actionPath(action, "/approve"), nil, nil)
+	if stamps := e.stampsOf(t, participant.ID); stamps != 5 {
+		t.Errorf("approving twice: tickets %d", stamps)
 	}
+	if text, isErr := e.tool(t, write, "get_assistant_action", map[string]any{"action_id": action}); isErr || !strings.Contains(text, `"done"`) {
+		t.Errorf("checking a done action: %s", text)
+	}
+
+	// Declined, it never happens.
+	action = e.askApproval(t, write, "admin_adjust_tickets", adjust)
+	e.mustCall(t, admin, http.StatusOK, "POST", actionPath(action, "/decline"), nil, &seen)
+	if seen.Status != "declined" {
+		t.Errorf("declined: %+v", seen)
+	}
+	e.mustCall(t, admin, http.StatusConflict, "POST", actionPath(action, "/approve"), nil, nil)
+	// Nor once it's expired.
+	action = e.askApproval(t, write, "admin_adjust_tickets", adjust)
+	if _, err := e.pool.Exec(context.Background(), "update assistant_actions set expires_at = now() - interval '1 second' where id = $1", action); err != nil {
+		t.Fatal(err)
+	}
+	e.mustCall(t, admin, http.StatusOK, "GET", actionPath(action, ""), nil, &seen)
+	if seen.Status != "expired" {
+		t.Errorf("expired: %+v", seen)
+	}
+	e.mustCall(t, admin, http.StatusConflict, "POST", actionPath(action, "/approve"), nil, nil)
+	if stamps := e.stampsOf(t, participant.ID); stamps != 5 {
+		t.Errorf("tickets %d after a decline and an expiry", stamps)
+	}
+
+	// A body that isn't an object goes in its own argument.
+	action = e.askApproval(t, write, "admin_set_box_drops", map[string]any{"box_type_id": 999999, "drops": []any{}})
+	e.mustCall(t, admin, http.StatusOK, "POST", actionPath(action, "/approve"), nil, &seen)
+	if seen.ResultStatus == nil || *seen.ResultStatus != http.StatusNotFound {
+		t.Errorf("drops for no box: %+v", seen)
+	}
+	waiting := e.askApproval(t, write, "admin_adjust_tickets", adjust)
 
 	// Someone who stops being an admin stops being one through their tokens.
 	if _, err := e.pool.Exec(context.Background(), "update users set role = 'participant' where id = $1", admin.ID); err != nil {
@@ -150,6 +204,12 @@ func TestMCPStaffTools(t *testing.T) {
 	}
 	if text, isErr := e.tool(t, write, "admin_list_users", map[string]any{}); !isErr || !strings.Contains(text, "role") {
 		t.Errorf("a former admin listed users: %s", text)
+	}
+	// And can't approve what they asked for while they were one.
+	admin.Role = db.UserRoleParticipant // as their session would load them now
+	e.mustCall(t, admin, http.StatusForbidden, "POST", actionPath(waiting, "/approve"), nil, nil)
+	if stamps := e.stampsOf(t, participant.ID); stamps != 5 {
+		t.Errorf("a former admin's approval: tickets %d", stamps)
 	}
 
 	// A token that somehow has a scope its owner's role doesn't allow can't use
@@ -221,12 +281,12 @@ func TestMCPAudit(t *testing.T) {
 	}
 	e.rpc(t, token, "initialize", map[string]any{})
 	e.rpc(t, token, "tools/list", nil)
-	if text, isErr := e.tool(t, token, "admin_adjust_tickets", map[string]any{"user_id": user.ID, "amount": 7, "note": "audit me", "confirmed_by_user": true}); isErr {
-		t.Fatal(text)
-	}
+	action := e.askApproval(t, token, "admin_adjust_tickets", map[string]any{"user_id": user.ID, "amount": 7, "note": "audit me"})
+	e.mustCall(t, admin, http.StatusOK, "POST", actionPath(action, "/approve"), nil, nil)
+	e.tool(t, token, "admin_list_users", map[string]any{"q": "x"})
 	var rows []auditEvent
 	for _, ev := range e.auditLog(t, superadmin, "?kind=request") {
-		if ev.ActorID != nil && *ev.ActorID == admin.ID {
+		if ev.ActorID != nil && *ev.ActorID == admin.ID && ev.Details["route"] != "/api/assistant-actions/{actionID}/approve" {
 			rows = append(rows, ev)
 		}
 	}
@@ -240,12 +300,54 @@ func TestMCPAudit(t *testing.T) {
 		t.Errorf("audit row %+v", rows[0])
 	}
 
+	// Every tool call is in the log too, reads and all, with what it was asked.
+	var calls []string
+	for _, ev := range e.auditLog(t, superadmin, "?kind=assistant") {
+		if ev.ActorID != nil && *ev.ActorID == admin.ID {
+			calls = append(calls, ev.Details["tool"].(string)+" "+ev.Details["outcome"].(string))
+			if tok, _ := ev.Details["access_token"].(map[string]any); tok == nil || tok["id"] != float64(tokenID) || ev.Details["arguments"] == nil {
+				t.Errorf("assistant row %+v", ev)
+			}
+		}
+	}
+	slices.Sort(calls)
+	if strings.Join(calls, ", ") != "admin_adjust_tickets ok, admin_list_users ok" {
+		t.Errorf("assistant rows %v", calls)
+	}
+
 	// The superadmin's assistant reads the log without IPs or user agents.
 	reader := e.newToken(t, superadmin, "superadmin")
 	text, isErr := e.tool(t, reader, "superadmin_get_audit_log", map[string]any{"kind": "request", "limit": 5})
 	if isErr || !strings.Contains(text, "stamp-adjustments") || strings.Contains(text, `"ip": "`+"1") || !strings.Contains(text, "(hidden from assistants)") {
 		t.Errorf("audit log through the tool: %s", text)
 	}
+}
+
+type assistantAction struct {
+	Tool         string         `json:"tool"`
+	Status       string         `json:"status"`
+	TokenName    string         `json:"token_name"`
+	Arguments    map[string]any `json:"arguments"`
+	ResultStatus *int           `json:"result_status"`
+}
+
+func actionPath(id int64, rest string) string {
+	return "/api/assistant-actions/" + strconv.FormatInt(id, 10) + rest
+}
+
+// askApproval calls a staff tool that needs its owner's approval and returns
+// the action it asked for.
+func (e *mcpEnv) askApproval(t *testing.T, token, name string, args map[string]any) int64 {
+	t.Helper()
+	text, isErr := e.tool(t, token, name, args)
+	var out struct {
+		Status   string `json:"status"`
+		ActionID int64  `json:"action_id"`
+	}
+	if isErr || json.Unmarshal([]byte(text), &out) != nil || out.Status != "waiting_for_approval" || out.ActionID == 0 {
+		t.Fatalf("%s: %s", name, text)
+	}
+	return out.ActionID
 }
 
 func (e *env) stampsOf(t *testing.T, userID int64) int64 {
