@@ -1,7 +1,8 @@
 <script>
 	// Create or edit a project. The details are a postcard: the screenshot is
 	// the picture on the left, and the name, description and links are written
-	// on ruled lines on the right, under a postmark. Hackatime and Save follow.
+	// on ruled lines on the right, under a postmark. A new project's "use your
+	// assistant" prompt, then Hackatime and Save follow.
 	import { onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { api, get, peek } from './api.js';
@@ -70,8 +71,6 @@
 
 	{#if locked}
 		<p class="callout info">This project is waiting for review, so it can't be changed until that's done.</p>
-	{:else if !editing}
-		<AssistantPrompt kind="create_project" />
 	{/if}
 
 	<fieldset class="stack-lg" disabled={locked}>
@@ -119,6 +118,8 @@
 				</label>
 			</div>
 		</section>
+
+		{#if !editing}<AssistantPrompt kind="create_project" />{/if}
 
 		<section class="card-grey stack">
 			<div class="f-label">Hackatime Project(s)</div>
